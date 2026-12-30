@@ -7,7 +7,7 @@
   const pages = id => Object.values(A.logs()).filter(z => z.mission === id).sort((p, q) => p.n - q.n), over = m => !!m && (m.status === 'done' || m.status === 'fail');
   const entries = id => pages(id).flatMap(p => Array.isArray(p.items) ? p.items : []);
   function note(id, kind, text, key = '', force, extra) {
-    const m = A.mission1(id); if (!m || hush || (over(m) && !force) || !text) return; const L = pages(id); let p = L[L.length - 1]; const now = new Date(), t = now.getTime();
+    const m = A.mission1(id); if (!m || m.guest || hush || (over(m) && !force) || !text) return; const L = pages(id); let p = L[L.length - 1]; const now = new Date(), t = now.getTime();
     if (!p || p.items.length >= PAGE) { p = { id: `g${id}-${(p ? p.n : 0) + 1}`, kind: 'log', mission: id, n: (p ? p.n : 0) + 1, items: [] }; A.logs()[p.id] = p; }
     const z = p.items[p.items.length - 1]; if (key && z && z.key === key && t - z.t < 6e5) { z.text = text; z.t = t; } else p.items.push({ id: uid(), t, date: A.today(), when: m.when || '', k: kind, text, ...(key ? { key } : {}), ...extra });
     A.keepLog(p);
@@ -83,5 +83,5 @@
       if (now && b && JSON.stringify(b) !== JSON.stringify(x)) for (const l of x.men ? squadDiff(b, x) : agentDiff(b, x)) note(now, ...l);
     } catch (e) { console.error(e); }                       // the log must never get in the way of saving
   }
-  window.OPLOG = { see, note, roll, entries, pages, over, KINDS, flat, know: x => { if (x && x.kind !== 'log') seen[x.id] = copy(x); }, first: x => { if (x && x.kind !== 'log' && !seen[x.id]) seen[x.id] = copy(x); }, gone: x => { const id = A.onMission(x); if (id) note(id, 'roster', `${x.men ? x.name : A.label(x)} was deleted.`); delete seen[x.id]; }, quiet: fn => { hush++; try { return fn(); } finally { hush--; } } };
+  window.OPLOG = { unsee: i => { delete seen[i]; }, see, note, roll, entries, pages, over, KINDS, flat, know: x => { if (x && x.kind !== 'log') seen[x.id] = copy(x); }, first: x => { if (x && x.kind !== 'log' && !seen[x.id]) seen[x.id] = copy(x); }, gone: x => { const id = A.onMission(x); if (id) note(id, 'roster', `${x.men ? x.name : A.label(x)} was deleted.`); delete seen[x.id]; }, quiet: fn => { hush++; try { return fn(); } finally { hush--; } } };
 })();

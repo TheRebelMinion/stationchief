@@ -26,7 +26,7 @@ function rulesOf(m) {                                      // missions made befo
   if (!m || m.rules) return m ? m.rules : ''; const n = { o: 0, s: 0, n: 0 }; for (const x of Object.values(saved)) if (x.mission === m.id) n[ruleOf(x)] += 100; for (const x of Object.values(squads)) if (x.mission === m.id) n[ruleOf(x)]++;
   const best = ['o', 's', 'n'].reduce((p, q) => n[q] > n[p] ? q : p); if (n[best]) m.rules = best; return m.rules || '';
 }
-const fits = (x, m) => !rulesOf(m) || rulesOf(m) === ruleOf(x), onMission = x => missions[x.mission] && fits(x, missions[x.mission]) ? x.mission : '', byName = f => (x, y) => f(x).localeCompare(f(y), undefined, { numeric: true });
+const fits = (x, m) => !(x.men && m.guest) && (!rulesOf(m) || rulesOf(m) === ruleOf(x)), onMission = x => missions[x.mission] && fits(x, missions[x.mission]) ? x.mission : '', byName = f => (x, y) => f(x).localeCompare(f(y), undefined, { numeric: true });
 const theTab = () => tab === 'all' || !Object.keys(missions).length || (tab && !missions[tab]) ? 'all' : tab;       // 'all', '' for no mission, or a mission
 const setTab = t => { tab = t; try { localStorage.setItem('mission-tab', t); } catch {} }, newcomer = x => missions[theTab()] && !OPLOG.over(missions[theTab()]) && fits(x, missions[theTab()]) ? theTab() : '';
 const missionList = () => Object.values(missions).sort(byName(m => m.name)), missionsFor = x => missionList().filter(m => fits(x, m) && (!OPLOG.over(m) || x.mission === m.id)).map(m => [m.id, m.name]), missionPick = x => [['', 'No mission'], ...missionsFor(x)];
@@ -174,7 +174,7 @@ function drawTabs() {
   const mc = reopen(t), people = Object.values(saved).filter(here).sort(byName(label)), lists = Object.values(squads).filter(here).sort(byName(s => s.name)), up = squadUp(), q = squad();
   const top = (v, n) => `<button data-tab="${esc(v)}" aria-pressed="${t === v}">${esc(n)}</button>`;
   put('mtabs', (all.length ? top('all', 'Everyone') + all.filter(m => !OPLOG.over(m) || m.id === t).map(m => top(m.id, m.name)).join('') + top('', 'No mission') : '') + '<button id="mnew">New mission</button>');
-  put('mbar', missions[t] ? `${missions[t].notes && !hqUp() ? `<p>${esc(missions[t].notes)}</p>` : ''}${hqUp() ? '' : '<button id="mhq">Open Ops Center</button>'}<button id="medit">${OPLOG.over(missions[t]) ? 'Edit or delete this record' : 'Edit mission and roster'}</button>` : '');
+  put('mbar', missions[t] ? `${missions[t].notes && !hqUp() ? `<p>${esc(missions[t].notes)}</p>` : ''}${hqUp() ? '' : `<button id="mhq">${missions[t].guest ? 'Open mission briefing' : 'Open Ops Center'}</button>`}${missions[t].guest ? '' : `<button id="medit">${OPLOG.over(missions[t]) ? 'Edit or delete this record' : 'Edit mission and roster'}</button>`}` : '');
   const few = l => { if (l.length <= 8) return l.map(person); const i = l.findIndex(s => s.id === a.id), k = i > 6 ? [...l.slice(0, 6), l[i]] : l.slice(0, 7); return [...k.map(person), `<button data-tolist="1">All ${l.length}\u2026</button>`]; };
   const group = (n, l) => l.length ? `<span class="gl">${n}</span>` + l.join('') : '', person = s => `<button data-id="${esc(s.id)}" aria-pressed="${!up && !hqUp() && s.id === a.id}">${esc(label(s))}</button>`;
   put('files', group('Agents', few(people.filter(s => s.player !== false))) + group('NPCs', few(people.filter(s => s.player === false))) + group('Henchmen', lists.map(s => `<button data-squad="${esc(s.id)}" aria-pressed="${up && q === s}">${esc(s.name)} (${s.men.length})</button>`))
@@ -361,7 +361,7 @@ const localStore = { where: 'this browser', async set(x) { const m = local.all()
 let chain = Promise.resolve(), busy = 0;
 /* While a save is on its way, what is on screen stays the truth: an answer about some other record may still carry the old copy of this one. */
 const held = {}, setDoc = x => { const c = clone(x), id = x.id; held[id] = (held[id] || 0) + 1; return () => Promise.resolve().then(() => store.set(c)).finally(() => { if (!--held[id]) delete held[id]; }); };
-function send(job, done) { busy++; chain = chain.then(job).finally(() => { busy--; }).then(() => say(done), e => { console.error(e); say('Could not save. Your changes are still on screen; try again.'); }); return chain; }
+function send(job, done) { busy++; chain = chain.then(job).finally(() => { busy--; }).then(() => say(done), e => { console.error(e); say(e.say || 'Could not save. Your changes are still on screen; try again.'); }); return chain; }
 function saveNow() { clearTimeout(timer); timer = 0; if (!store || !saved[a.id]) return; const x = clone(a); saved[a.id] = x; send(setDoc(x), store === localStore ? 'Saved in this browser only' : 'Saved'); }
 function changed() { last.set(a); if (saved[a.id]) { saved[a.id] = clone(a); OPLOG.see(a); say('Saving…'); clearTimeout(timer); timer = setTimeout(saveNow, 700); } draw(); }
 function edit(fn) { const b = clone(a), xp = xpNow(), lv = theLevel(), was = [on(), bureauKey()].join(); past.push(b); if (past.length > 60) past.shift(); fn(); record(b, xp, lv, was === [on(), bureauKey()].join()); changed(); }
@@ -404,6 +404,7 @@ function open(x) { if (timer) saveNow(); a = clone(x); past = []; disarm(); last
 const disarm = () => { delArmed = false; $('del').textContent = 'Delete'; };
 let early = false; const kept = new Set();
 async function connect() {
+  if (window.CLOUD && await window.CLOUD.start()) return;      // on the web site, for someone who is signed in
   const slow = setTimeout(() => { if (!store) { early = true; useLocal(); } }, 10000);      // do not keep a guest waiting; anything stored meanwhile is moved below
   try {
     const db = await window.claude?.use?.('db'), user = db && await window.claude.use('user'), id = user && await user.id();
@@ -494,7 +495,7 @@ const acts = {
   keep: async () => { say('Storing…'); if (!store) { say('Still opening your stored agents. Try again in a moment.'); return; } saved[a.id] = clone(a); OPLOG.see(a); saveNow(); draw(); },
   undo: () => { const x = past.pop(); if (x) { a = x; changed(); } },
   copy: () => { if (timer) saveNow(); a = { ...clone(a), face: faceNow(), id: fresh().id, name: a.name ? a.name + ' (copy)' : '' }; past = []; changed(); say('This is a copy. Store it to keep it.'); },
-  del: () => { if (!delArmed) { delArmed = true; $('del').textContent = 'Delete for good?'; return; } const id = a.id; clearTimeout(timer); timer = 0; delete saved[id]; disarm(); OPLOG.gone(a); send(() => store.del(id), 'Deleted'); past = []; const n = Object.values(saved)[0]; a = n ? clone(n) : fresh(); last.set(a); draw(); },
+  del: () => { if (window.CLOUD?.owner(a.id)) { say('Only the player can delete this agent. You can take the agent off the mission instead.'); return; } if (!delArmed) { delArmed = true; $('del').textContent = 'Delete for good?'; return; } const id = a.id; clearTimeout(timer); timer = 0; delete saved[id]; disarm(); OPLOG.gone(a); send(() => store.del(id), 'Deleted'); past = []; const n = Object.values(saved)[0]; a = n ? clone(n) : fresh(); last.set(a); draw(); },
   rt: () => edit(() => { a.rolls = R.rollTraits(); if (!saved[a.id]) R.fit(a); }),
   ra: () => edit(() => { const n = a.areas.length; a.areas = []; while (a.areas.length < n) a.areas.push(R.rollArea(a.areas.map(x => x.area), on())); }),
   rl: () => edit(() => { a.native = { name: a.native.name, dice: R.three() }; a.langs.forEach(l => { l.roll = R.d100(); delete l.score; }); }),
@@ -618,7 +619,7 @@ function change(id, fn) {
 }
 function swap(x) { if (a.id === x.id) { past.push(clone(a)); a = clone(x); changed(); } else storeAgent(clone(x)); }
 const facts = x => wearing(x, () => {
-  const game = isNW() ? 'n' : isSI() ? 's' : on() ? 'c' : 'o', here = onMission(x), sum = (l, k) => l.reduce((n, z) => n + (z[k] || 0), 0), out = { id: x.id, ref: 'a.' + x.id, name: label(x), owner: x.owner, npc: x.player === false, game, face: photoUrl(x) || faceUrl(), temp: 0, hurts: [], down: '' };
+  const game = isNW() ? 'n' : isSI() ? 's' : on() ? 'c' : 'o', here = onMission(x), sum = (l, k) => l.reduce((n, z) => n + (z[k] || 0), 0), out = { id: x.id, ref: 'a.' + x.id, name: label(x), owner: x.owner || window.CLOUD?.owner(x.id) || '', npc: x.player === false, game, face: photoUrl(x) || faceUrl(), temp: 0, hurts: [], down: '' };
   if (game === 'n') { const n = x.nwo, L = NWO.live(n), T = NWO.trades(n), log = n.log.filter(z => campOf(z)[0] === here), t = NWO.attrs(n); return { ...out, rank: `Clearance ${NWO.clearance(n)}`, left: NWO.hpLeft(n), max: NWO.hpMax(n), temp: n.temp || 0, down: NWO.hpLeft(n) <= 0 ? 'Down' : n.temp >= NWO.hpLeft(n) ? 'Knocked out' : '', order: NWO.size(L.reflex), wild: n.wild, arms: n.arms.map(g => ({ name: g.name || g.k, left: (NWO.ARMS[g.k] || {}).cap ? g.left : null })), traits: [...NWO.ATT.map(([k, l]) => [k, l, L[k] || t[k], true]), ...Object.keys(NWO.TRADE).map(k => [k, k, T[k], true])], got: { mp: sum(log, 'mp'), rep: sum(log, 'rep'), money: sum(log, 'money') } }; }
   if (game === 's') { const s = x.si, t = SI.attrs(s), log = s.log.filter(z => campOf(z)[0] === here), inj = SI.injuries(s, t), g = s.arms[0]; return { ...out, rank: `${SI.fame(s)} Fame & Fortune left`, left: 1, max: 1, hurts: inj.list, down: inj.down, order: SI.initiative(s, g ? g.speed || 0 : 0, 0, false, t).total, arms: s.arms.map(z => ({ name: z.name, left: z.cap ? z.left : null })), traits: [...SI.ATT, ['dex', 'Dexterity'], ['mov', 'Movement'], ['per', 'Perception'], ['cha', 'Charisma']].filter(([k]) => Number.isFinite(t[k])).map(([k, l]) => [k, l, t[k]]), got: { ff: sum(log, 'ff'), money: sum(log, 'money') } }; }
   const t = calc().t, lv = theLevel(), log = (x.log || []).filter(z => campOf(z)[0] === here), l = armed(), g = l[0]; return { ...out, rank: `Level ${lv.level} ${lv.rank}`, level: lv.level, bureau: bureauKey(), left: t.life - x.wounds, max: t.life, down: t.life - x.wounds > 0 ? '' : 'Down', order: g ? aim(g, t).baseSpeed : t.offense, arms: l.map(z => { const s = R.state(z); return { name: z.name, left: s.cap ? s.left : null }; }), traits: [...R.PRIMARY, ...R.DERIVED, ...(on() ? C.DERIVED : [])].filter(([k]) => Number.isFinite(t[k])).map(([k, n]) => [k, n, t[k]]), got: { xp: sum(log, 'xp'), money: sum(log, 'money') } };
@@ -630,7 +631,7 @@ const SITE = !!window.STATION_SITE;
 const siteSave = { save: async ({ filename, data }) => { const u = URL.createObjectURL(new Blob([data], { type: /json$/.test(filename) ? 'application/json' : 'text/html' })), l = document.createElement('a'); l.href = u; l.download = filename; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000); } };
 const saver = () => SITE ? Promise.resolve(siteSave) : Promise.race([window.claude?.use?.('downloads'), new Promise(ok => setTimeout(ok, 6000, null))]).catch(() => null);
 const kinds = l => { const n = f => l.filter(f).length, w = (c, s, p = s + 's') => c ? `${c} ${c === 1 ? s : p}` : ''; return [w(n(x => x.rolls), 'agent'), w(n(x => x.men), 'henchmen list'), w(n(x => x.kind === 'mission'), 'mission')].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') || 'nothing'; };
-const allMine = () => [...Object.values(saved), ...Object.values(squads), ...Object.values(missions), ...Object.values(logs)];
+const allMine = () => [...Object.values(saved).filter(x => !window.CLOUD?.owner(x.id)), ...Object.values(squads), ...Object.values(missions).filter(m => !m.guest), ...Object.values(logs)];
 let bkIn = null, bkDl = null;
 const bkSay = s => { $('bksay').textContent = s; };
 async function backupText() {
@@ -639,15 +640,20 @@ async function backupText() {
   return { text: JSON.stringify({ app: 'Station Chief', version: 1, date: today(), items }), items, lost };
 }
 /* A backup may come from someone else, so nothing in it may act as markup: only the two long text boxes keep their characters exactly. */
-const tame = (v, k) => typeof v === 'string' ? (k === 'bio' || k === 'notes' ? v : v.replace(/</g, '\u2039').replace(/"/g, '\u201d')) : Array.isArray(v) ? v.map(z => tame(z)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([n]) => !/[<"]|^__proto__$/.test(n)).map(([n, z]) => [n, tame(z, n)])) : v;
+const tame = (v, k) => typeof v === 'string' ? ((k === 'bio' || k === 'notes') && !/<\s*\/?\s*(script|iframe)|<[^>]*\bon\w+\s*=|(java|vb)script\s*:/i.test(v) ? v : v.replace(/</g, '\u2039').replace(/"/g, '\u201d')) : Array.isArray(v) ? v.map(z => tame(z)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([n]) => !/[<"]|^__proto__$/.test(n)).map(([n, z]) => [n, tame(z, n)])) : v;
 const works = x => { const now = a; try { a = x; draw(); } finally { a = now; draw(); } };      // throws for an agent the page could not show
 function readBackup(text) {
   let d; try { d = JSON.parse(text); } catch { throw new Error('That is not a Station Chief backup. Choose the file that Back up saved.'); }
   if (d?.app !== 'Station Chief' || !Array.isArray(d.items)) throw new Error('That is not a Station Chief backup. Choose the file that Back up saved.');
-  const ok = []; for (let x of d.items) { x = tame(x); if (!x || !/^[\w-]{1,64}$/.test(x.id)) continue; if (x.photo && !/^data:image\/jpeg;base64,[\w+/=]+$/.test(x.photo)) x.photo = '';
-    if (x.kind === 'log' ? Array.isArray(x.items) && x.items.every(z => z && typeof z.text === 'string') && typeof x.mission === 'string' : x.kind === 'mission' ? typeof x.name === 'string' : Array.isArray(x.men) ? x.men.every(m => m && TYPE(m.type)) : x.rolls && typeof x.rolls === 'object') { try { if (x.rolls) works(R.upgrade(x)); else if (x.men) for (const m of x.men) { const nw = x.game === 'n'; if (gameOf(x) !== (R.NPC[m.type] ? 'o' : NWO.MEN[m.type] ? 'n' : 's')) throw new Error('mixed list'); if (x.game === 's') { SI.hits(m); SI.skillText(m); SI.injuries(SI.person(m)); if (m.weapon && !SI.ARMS[m.weapon]) throw new Error('unknown weapon'); } else if (nw) { NWO.skillText(m); NWO.hpLeft(NWO.person(m)); if (m.weapon && !NWO.ARMS[m.weapon]) throw new Error('unknown weapon'); } else R.npcStats(m); } ok.push(x); } catch (e) { console.error(e); } } }
+  const ok = d.items.map(sane).filter(Boolean);
   if (!ok.length) throw new Error('That backup has nothing in it to restore.');
   return { items: ok, bad: d.items.length - ok.length };
+}
+/* One record from somewhere else, made harmless, or null if the page could not show it. Used for backups and for other people's records. */
+function sane(x) {
+  x = tame(x); if (!x || !/^[\w-]{1,80}$/.test(x.id)) return null; if (x.photo && !/^data:image\/jpeg;base64,[\w+/=]+$/.test(x.photo)) x.photo = '';
+    if (x.kind === 'log' ? Array.isArray(x.items) && x.items.every(z => z && typeof z.text === 'string') && typeof x.mission === 'string' : x.kind === 'mission' ? typeof x.name === 'string' : Array.isArray(x.men) ? x.men.every(m => m && TYPE(m.type)) : x.rolls && typeof x.rolls === 'object') { try { if (x.rolls) works(R.upgrade(x)); else if (x.men) for (const m of x.men) { const nw = x.game === 'n'; if (gameOf(x) !== (R.NPC[m.type] ? 'o' : NWO.MEN[m.type] ? 'n' : 's')) throw new Error('mixed list'); if (x.game === 's') { SI.hits(m); SI.skillText(m); SI.injuries(SI.person(m)); if (m.weapon && !SI.ARMS[m.weapon]) throw new Error('unknown weapon'); } else if (nw) { NWO.skillText(m); NWO.hpLeft(NWO.person(m)); if (m.weapon && !NWO.ARMS[m.weapon]) throw new Error('unknown weapon'); } else R.npcStats(m); } return x; } catch (e) { console.error(e); } }
+  return null;
 }
 const mineById = i => saved[i] || squads[i] || missions[i] || logs[i], sorted = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : Array.isArray(v) ? v.map(sorted) : v;
 const sameAs = (x, y) => { const f = z => JSON.stringify(sorted({ ...tame(clone(z)), photo: z.photo ? 1 : '' })); return f(x) === f(y); };
@@ -677,14 +683,22 @@ $('bkd').addEventListener('change', async e => { e.stopPropagation(); if (e.targ
 if (SITE) $('guest').textContent = 'What you store is kept in this browser only, on this device. Clearing the browser\u2019s data erases it, so back up now and then.';
 
 /* ---------- lent to si-ui.js ---------- */
-window.APP = { agent: () => a, edit, put, inp, sel, esc, usd, day, today, label, campOf, cache: was, rules: rulesPick, up: squadUp, nwo: isNW, draw: () => draw(), si: isSI, list: (g = 'n') => squad()?.game === g ? squad() : null, lists: (g = 'n') => Object.values(squads).filter(s => s.game === g).sort(byName(s => s.name)), keep: keepSquad, svg: icon, showDoc, saved: () => saved, people: () => Object.values(saved).sort(byName(label)), squads: () => Object.values(squads).sort(byName(s => s.name)), theMission: () => missions[theTab()] || null, allMissions: () => missionList(), enter: id => { setTab(id); hqOpen(); draw(); }, newMission: () => missionForm(''), ranks, spot, spots, bySpot, moveMen, locBox, locLine, menShut, foldMen, grpRow, standing, logs: () => logs, mission1: id => missions[id], keepLog: p => { dirty.add(p.id); if (!squadTimer) squadTimer = setTimeout(flushSquads, 700); }, makeup, manFacts: (s, m) => HQ.man(s, m), quiet: fn => OPLOG.quiet(fn), roster: () => missionForm(theTab()), dropFrom,  change, swap, raw: i => clone(saved[i]), facts, leave: () => screen(false),
+/* Accounts, on the web site: take in everything the server holds. Edits still on their way here stay as they are. */
+function takeIn(all, st) {
+  const had = store && saved[a.id], got = sortStored(all), first = !store; if (timer && saved[a.id]) got[a.id] = saved[a.id]; const mine = got[a.id]; saved = got;
+  if (first) { store = st; if (dirty.size) flushSquads(); if (mine && past.length) { changed(); return; } if (mine) a = clone(mine); else if (/^x\d+_/.test(a.id)) a = Object.values(saved)[0] ? clone(Object.values(saved)[0]) : fresh(); }
+  else if (mine && !timer && !busy && JSON.stringify(mine) !== JSON.stringify(a)) { a = clone(mine); past = []; last.set(a); }
+  else if (had && !mine) { const n = Object.values(saved)[0]; a = n ? clone(n) : fresh(); past = []; last.set(a); say('That agent is no longer on your mission.'); }
+  draw();
+}
+window.APP = { flush: async () => { if (timer) saveNow(); if (dirty.size) flushSquads(); await chain; }, takeIn, sane, tame, saveOpen: saveNow, say, kinds, waiting: () => [...(timer ? [a.id] : []), ...dirty, ...Object.keys(held)], onDevice: () => Object.values(local.all()), clearDevice: ids => { const m = local.all(); for (const i of ids) delete m[i]; local.write(m); }, assign, setTab, roll: () => $('new').click(), agent: () => a, edit, put, inp, sel, esc, usd, day, today, label, campOf, cache: was, rules: rulesPick, up: squadUp, nwo: isNW, draw: () => draw(), si: isSI, list: (g = 'n') => squad()?.game === g ? squad() : null, lists: (g = 'n') => Object.values(squads).filter(s => s.game === g).sort(byName(s => s.name)), keep: keepSquad, svg: icon, showDoc, saved: () => saved, people: () => Object.values(saved).sort(byName(label)), squads: () => Object.values(squads).sort(byName(s => s.name)), theMission: () => missions[theTab()] || null, allMissions: () => missionList(), enter: id => { setTab(id); hqOpen(); draw(); }, newMission: () => missionForm(''), ranks, spot, spots, bySpot, moveMen, locBox, locLine, menShut, foldMen, grpRow, standing, logs: () => logs, mission1: id => missions[id], keepLog: p => { dirty.add(p.id); if (!squadTimer) squadTimer = setTimeout(flushSquads, 700); }, makeup, manFacts: (s, m) => HQ.man(s, m), quiet: fn => OPLOG.quiet(fn), roster: () => missionForm(theTab()), dropFrom,  change, swap, raw: i => clone(saved[i]), facts, leave: () => screen(false),
   openAgent: i => { if (theTab() !== 'all' && onMission(saved[i]) !== theTab()) setTab(onMission(saved[i]) || 'all'); open(saved[i]); screen(false); }, openCrew: (i, man) => { const s = squads[i]; if (s) { openList = i; Q.game = gameOf(s); H.npc = null; delete was.hform; delete was.slists; if (man) s.game ? (s.game === 'n' ? NWUI : SIUI).aim(man) : aimMan(man); } else { Q.game = rulesOf(missions[theTab()]) || 'o'; delete was.sform; } screen(true); draw(); if (man) $({ n: 'nwcalc', s: 'simcalc' }[s.game] || 'calc').scrollIntoView(); },
   convert: () => { const x = toSI(); x.on = true; a.si = x; SIUI.reset(); },
   mission: missionField, missions: () => missionsFor(a), onMission, rulesOf, ruleOf, missionRules: () => RULESETS, missionName: () => onMission(a) ? missions[a.mission].name : '', stamp: (x, id = onMission(a)) => stamp(x, id), redraw: () => { for (const k in was) if (/^(si|nw)-/.test(k)) delete was[k]; draw(); } };
 
 /* ---------- start ---------- */
 $('lg').innerHTML = [...R.ALL_LANGS, 'English sign', 'English lip reading', 'English Braille'].map(l => `<option value="${l}">`).join('');
-const start = async d => { for (let i = 0; !(window.SIUI && window.NWUI && window.HQ && window.OPLOG && window.ROSTER) && i < 200; i++) await new Promise(ok => setTimeout(ok, 25)); begin(d); };
+const start = async d => { for (let i = 0; !(window.SIUI && window.NWUI && window.HQ && window.OPLOG && window.ROSTER && (!window.STATION_SITE || window.CLOUD)) && i < 200; i++) await new Promise(ok => setTimeout(ok, 25)); begin(d); };
 const begin = d => { a = R.upgrade(d?.a || last.get() || fresh()); past = (d?.past || []).map(R.upgrade); M = d?.M || M; H = d?.H || H; draw(); shop(); connect(); };
 const hot = window.claude?.hot; hot?.snapshot?.(() => ({ a, M, H, past: past.slice(-10) }));
 hot?.ready ? hot.ready(start) : start(hot?.data);

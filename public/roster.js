@@ -5,7 +5,7 @@
   const COLS = [['name', 'Name'], ['owner', 'Player'], ['rules', 'Rules'], ['rank', 'Standing'], ['mission', 'Mission'], ['cond', 'Condition']], cmp = (x, y) => String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
   function rows() {
     const names = Object.fromEntries(A.allMissions().map(m => [m.id, m.name]));
-    return A.people().map(x => { const p = A.facts(x), on = A.onMission(x); return { id: x.id, face: p.face, name: p.name, more: [x.alias && `alias ${x.alias}`, x.name && x.code && `code name ${x.code}`].filter(Boolean).join(', '), owner: x.owner || '', npc: p.npc, game: p.game, rules: RULE[p.game], rank: p.rank, on, mission: names[on] || '', down: p.down, cond: p.game === 's' ? p.hurts.join(', ') || 'Unhurt' : `${Math.max(0, p.left)} of ${p.max} ${p.game === 'n' ? 'hit points' : 'life'}`, hay: [x.name, x.alias, x.code, x.owner, x.cover, x.origin, names[on]].join(' ').toLowerCase() }; });
+    return A.people().map(x => { const p = A.facts(x), on = A.onMission(x); return { id: x.id, face: p.face, name: p.name, more: [x.alias && `alias ${x.alias}`, x.name && x.code && `code name ${x.code}`].filter(Boolean).join(', '), owner: p.owner || '', npc: p.npc, game: p.game, rules: RULE[p.game], rank: p.rank, on, mission: names[on] || '', down: p.down, cond: p.game === 's' ? p.hurts.join(', ') || 'Unhurt' : `${Math.max(0, p.left)} of ${p.max} ${p.game === 'n' ? 'hit points' : 'life'}`, hay: [x.name, x.alias, x.code, x.owner, x.cover, x.origin, names[on]].join(' ').toLowerCase() }; });
   }
   function draw(typing) {
     const all = rows(), q = V.find.toLowerCase().trim(), games = 'ocsn'.split('').filter(g => all.some(r => r.game === g)), ms = A.allMissions().filter(m => all.some(r => r.on === m.id));

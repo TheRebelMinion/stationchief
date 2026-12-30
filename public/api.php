@@ -1,0 +1,251 @@
+<?php
+/* Station Chief accounts. Everyone's agents, henchmen and missions are private to them. A mission can be shared by invite code:
+   its Admin then sees the agents players bring to it, and players see only what brief() below puts together. Nothing else ever leaves an account. */
+declare(strict_types=1);
+const HOME = 'https://w4creations.com/stationchief/', MAILFROM = 'stationchief@w4creations.com';
+const MAX_BODY = 3000000, MAX_DOC = 1500000, MAX_ALL = 60000000, MAX_DOCS = 3000, STAY = 60 * 86400;
+ini_set('display_errors', '0');
+header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store, private'); header('X-Content-Type-Options: nosniff');
+
+class Stop extends Exception { public $more = []; }
+function stop(string $say, int $code = 400) { throw new Stop($say, $code); }
+function out($x, int $code = 200) { http_response_code($code); echo json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION); exit; }
+function enc($x): string { return json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR); }
+function dec(string $s) { return json_decode($s, false, 64, JSON_THROW_ON_ERROR); }
+
+$local = in_array($_SERVER['SERVER_NAME'] ?? '', ['127.0.0.1', 'localhost'], true) && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) && PHP_SAPI === 'cli-server';
+$web = dirname(__DIR__); $box = dirname($web) . '/stationchief-data'; $liveDir = $web . '/stationchief-live';
+
+/* ---- the database: one file, kept outside the public folder ---- */
+function db(): PDO {
+  static $db = null; if ($db) return $db; global $box;
+  if (!is_dir($box) && !@mkdir($box, 0700, true)) stop('Accounts are not set up on this server yet.', 503);
+  $db = new PDO('sqlite:' . $box . '/accounts.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_OBJ]);
+  $db->exec('PRAGMA busy_timeout=8000; PRAGMA journal_mode=TRUNCATE; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON');
+  if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 1) $db->exec("BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, pass TEXT NOT NULL, live TEXT NOT NULL, made INTEGER NOT NULL, last INTEGER NOT NULL DEFAULT 0, banned INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '');
+    CREATE TABLE IF NOT EXISTS shut(ip TEXT PRIMARY KEY, until INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, until INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS resets(hash TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, until INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS tries(what TEXT NOT NULL, t INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS tries_i ON tries(what, t);
+    CREATE TABLE IF NOT EXISTS docs(owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, seen TEXT, gm INTEGER, mid TEXT, rev INTEGER NOT NULL, PRIMARY KEY(owner, id)); CREATE INDEX IF NOT EXISTS docs_gm ON docs(gm, mid);
+    CREATE TABLE IF NOT EXISTS codes(gm INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, mid TEXT NOT NULL, code TEXT NOT NULL UNIQUE, PRIMARY KEY(gm, mid));
+    CREATE TABLE IF NOT EXISTS members(gm INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, mid TEXT NOT NULL, user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY(gm, mid, user)); CREATE INDEX IF NOT EXISTS members_u ON members(user);
+    CREATE TABLE IF NOT EXISTS news(gm INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, mid TEXT NOT NULL, text TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('rev', 1);
+    PRAGMA user_version=1; COMMIT;");
+  return $db;
+}
+function q(string $sql, ...$v): PDOStatement { $s = db()->prepare($sql); $s->execute($v); return $s; }
+function one(string $sql, ...$v) { return q($sql, ...$v)->fetch() ?: null; }
+function rev(): int { q("UPDATE meta SET v=v+1 WHERE k='rev'"); return (int) q("SELECT v FROM meta WHERE k='rev'")->fetchColumn(); }
+function nowRev(): int { return (int) q("SELECT v FROM meta WHERE k='rev'")->fetchColumn(); }
+/* one spare copy a day, kept for a week */
+function spare(): void {
+  global $box; $f = $box . '/spare-' . gmdate('Y-m-d') . '.sqlite'; if (is_file($f)) return; $h = @fopen($box . '/spare.lock', 'c'); if (!$h || !flock($h, LOCK_EX | LOCK_NB)) return;
+  try { if (!is_file($f)) db()->exec('VACUUM INTO ' . db()->quote($f)); $l = glob($box . '/spare-*.sqlite'); sort($l); foreach (array_slice($l, 0, -7) as $o) unlink($o); } catch (Throwable $e) { error_log('stationchief spare: ' . $e->getMessage()); }
+}
+
+/* ---- telling open pages that something changed: a tiny file each page can check without waking the server ---- */
+$told = [];
+function tell(...$ids): void { global $told; foreach ($ids as $i) if ($i) $told[(int) $i] = 1; }
+function spread(): void {
+  global $told, $liveDir; if (!$told) return; if (!is_dir($liveDir)) { @mkdir($liveDir, 0755); @file_put_contents($liveDir . '/index.html', ''); @file_put_contents($liveDir . '/.htaccess', "Options -Indexes\n<IfModule mod_headers.c>\nHeader set Cache-Control \"no-store\"\n</IfModule>\n"); }
+  $r = (string) nowRev(); foreach (array_keys($told) as $i) { $l = one('SELECT live FROM users WHERE id=?', $i); if ($l) @file_put_contents("$liveDir/{$l->live}.txt", $r, LOCK_EX); }
+}
+function membersOf(int $gm, string $mid): array { return q('SELECT user FROM members WHERE gm=? AND mid=?', $gm, $mid)->fetchAll(PDO::FETCH_COLUMN); }
+
+/* ---- signing in ---- */
+function ip(): string { return (string) ($_SERVER['REMOTE_ADDR'] ?? ''); }
+function slow(string $what, int $most, int $secs): void { $n = (int) q('SELECT COUNT(*) FROM tries WHERE what=? AND t>?', $what, time() - $secs)->fetchColumn(); if ($n >= $most) stop('Too many tries. Wait a while, then try again.', 429); }
+function tried(string ...$what): void { foreach ($what as $w) q('INSERT INTO tries VALUES(?,?)', $w, time()); if (random_int(1, 50) === 1) q('DELETE FROM tries WHERE t<?', time() - 86400); }
+function cookie(string $v, int $until): void { global $local; setcookie('stationchief', $v, ['expires' => $until, 'path' => '/', 'secure' => !$local, 'httponly' => true, 'samesite' => 'Lax']); }
+function enter(int $user): void { $t = bin2hex(random_bytes(32)); q('INSERT INTO sessions VALUES(?,?,?)', hash('sha256', $t), $user, time() + STAY); q('DELETE FROM sessions WHERE until<?', time()); cookie($t, time() + STAY); }
+function me(bool $need = true) {
+  static $u = false; if ($u !== false) { if (!$u && $need) stop('Please sign in.', 401); return $u; }
+  $t = $_COOKIE['stationchief'] ?? ''; $u = is_string($t) && preg_match('/^[0-9a-f]{64}$/', $t) ? one('SELECT u.*, s.until FROM sessions s JOIN users u ON u.id=s.user WHERE s.hash=? AND s.until>?', hash('sha256', $t), time()) : null;
+  if ($u && $u->until < time() + STAY - 7 * 86400) { q('UPDATE sessions SET until=? WHERE hash=?', time() + STAY, hash('sha256', $t)); cookie($t, time() + STAY); }
+  if ($u && $u->banned) $u = null; if ($u && $u->last < time() - 3600) q('UPDATE users SET last=?, ip=? WHERE id=?', time(), ip(), $u->id);
+  if (!$u && $need) stop('Please sign in.', 401); return $u;
+}
+function text($v, int $max): string { return is_string($v) ? mb_substr(trim(preg_replace('/[\x00-\x1f\x7f]+/u', ' ', $v) ?? ''), 0, $max) : ''; }
+function email($v): string { $e = strtolower(text($v, 200)); if (!filter_var($e, FILTER_VALIDATE_EMAIL)) stop('Enter a full email address.'); return $e; }
+function person($v): string { $n = text(is_string($v) ? str_replace(['<', '>', '"'], '', $v) : '', 40); if ($n === '') stop('Enter the name other players should see.'); return $n; }
+function secret($v): string { if (!is_string($v) || mb_strlen($v) < 8) stop('Use a password of at least 8 characters.'); if (strlen($v) > 200) stop('That password is too long.'); return $v; }
+function card($u): array { return ['id' => (int) $u->id, 'name' => $u->name, 'email' => $u->email, 'live' => $u->live, 'owner' => owns($u)]; }
+
+/* ---- keeping attackers out ---- */
+const BANNED = 'This account is suspended because it sent code meant to attack the site. If that is a mistake, contact the site owner.';
+function owns($u): bool { return (int) $u->id === 1; }      // the first account made runs the site; its number is never given out again
+/* Text that only makes sense as an attack: a script or frame tag, a tag that runs something, or a link that is a script. Plain < and > are fine. */
+function hostile($v): ?string {
+  if (is_string($v)) return preg_match('~<\s*/?\s*(script|iframe)\b[^>]*>|<[a-z!/][^>]{0,2000}[\s/"\']on[a-z]{3,24}\s*=|^\s*(javascript|vbscript)\s*:|\b(href|src|action)\s*=\s*["\']?\s*(javascript|vbscript)\s*:~i', $v) === 1 ? mb_substr($v, 0, 160) : null;
+  if (is_array($v) || is_object($v)) foreach ($v as $k => $z) { $h = (is_string($k) ? hostile($k) : null) ?? hostile($z); if ($h !== null) return $h; } return null;
+}
+function away(int $p, string $say): void {                // off every mission someone else runs; their own things stay theirs
+  foreach (q('SELECT m.gm, m.mid, u.name FROM members m JOIN users u ON u.id=m.user WHERE m.user=?', $p)->fetchAll() as $m) { tell($m->gm, ...membersOf((int) $m->gm, $m->mid)); q('INSERT INTO news VALUES(?,?,?)', $m->gm, $m->mid, $m->name . $say); }
+  q('DELETE FROM members WHERE user=?', $p); q('UPDATE docs SET gm=NULL, mid=NULL, seen=NULL WHERE owner=?', $p); rev();
+}
+function ban($u, string $why): void { q('UPDATE users SET banned=?, why=? WHERE id=?', time(), $why, $u->id); q('DELETE FROM sessions WHERE user=?', $u->id); q('DELETE FROM resets WHERE user=?', $u->id); q('DELETE FROM codes WHERE gm=?', $u->id); away((int) $u->id, ' was removed as a player: the account was suspended.'); foreach (q('SELECT DISTINCT user FROM members WHERE gm=?', $u->id)->fetchAll(PDO::FETCH_COLUMN) as $p) tell($p); q('DELETE FROM members WHERE gm=?', $u->id); q('UPDATE docs SET gm=NULL, mid=NULL, seen=NULL WHERE gm=?', $u->id); }
+function guard($u, $in): void {
+  $h = hostile($in); if ($h === null) return; if (owns($u)) stop('That text looks like attack code, so it was not saved.', 400);
+  ban($u, 'Sent: ' . $h); q('INSERT OR REPLACE INTO shut VALUES(?,?)', ip(), time() + 7 * 86400); cookie('', 1); $e = new Stop(BANNED, 403); $e->more = ['banned' => true]; throw $e;
+}
+function boss() { $u = me(); if (!owns($u)) stop('Not found.', 404); return $u; }
+
+/* ---- records ---- */
+function isId($s): bool { return is_string($s) && preg_match('/^[\w-]{1,64}$/', $s) === 1; }
+/* Someone else's record is known as x<owner>_<id>, so two people may use the same id. */
+function split(string $id): array { return preg_match('/^x(\d{1,12})_([\w-]{1,64})$/', $id, $m) ? [(int) $m[1], $m[2]] : [0, $id]; }
+function kindOf($d): string {
+  if (!is_object($d) || !isId($d->id ?? null)) stop('That record is damaged.');
+  if (($d->kind ?? '') === 'log') { if (!is_array($d->items ?? null) || !is_string($d->mission ?? null)) stop('That record is damaged.'); return 'log'; }
+  if (($d->kind ?? '') === 'mission') { if (!is_string($d->name ?? null)) stop('That record is damaged.'); return 'mission'; }
+  if (is_array($d->men ?? null)) return 'squad'; if (is_object($d->rolls ?? null)) return 'agent'; stop('That record is damaged.');
+}
+/* Which shared mission an agent is on: its owner must be a player there. */
+function sharedOn(int $owner, $d, string $kind): array {
+  if ($kind !== 'agent') return [null, null]; [$gm, $mid] = split(is_string($d->mission ?? null) ? $d->mission : ''); if (!$gm || $gm === $owner) return [null, null];
+  return one('SELECT 1 FROM members WHERE gm=? AND mid=? AND user=?', $gm, $mid, $owner) ? [$gm, $mid] : [null, null];
+}
+/* The Admin's own missions have plain ids; to a player they are x<admin>_<id>. Agents name their mission in several places, always as a whole value. */
+function forAdmin(string $json, int $gm, string $mid): string { return str_replace('"x' . $gm . '_' . $mid . '"', '"' . $mid . '"', $json); }
+function forPlayer(string $json, int $gm): string { foreach (q("SELECT id FROM docs WHERE owner=? AND kind='mission'", $gm)->fetchAll(PDO::FETCH_COLUMN) as $m) $json = str_replace('"' . $m . '"', '"x' . $gm . '_' . $m . '"', $json); return $json; }
+
+/* A change arrives as small steps, so two people can work on one agent without undoing each other. A place in a list is [number, name]. */
+function mark($z) { if (!is_object($z)) return null; foreach (['id', 'name', 'k', 'key', 'what'] as $f) if (isset($z->$f) && is_string($z->$f)) return $z->$f; return null; }
+function apply($doc, array $steps) {
+  foreach ($steps as $s) {
+    if (!is_object($s) || !is_array($s->p ?? null) || !$s->p || count($s->p) > 30) stop('That change could not be read.');
+    $at = $doc; $path = $s->p; $last = array_pop($path); $ok = true; $hold = null;
+    foreach ($path as $k) { [$at, $ok] = step($at, $k); if (!$ok) break; }
+    if (!$ok) continue;
+    if (is_array($last)) { if (!is_object($at) || !($at instanceof Slot)) continue; $i = place($at->get(), $last); if ($i === null) continue; $l = $at->get(); $l[$i] = $s->v ?? null; $at->set($l); continue; }
+    if ($at instanceof Slot) $at = $at->get(); if (!is_object($at) || !is_string($last) && !is_int($last) || $last === '' || ((string) $last)[0] === "\0") continue; $last = (string) $last;
+    if (property_exists($s, 'a')) { if (is_array($s->a)) $at->$last = array_merge(is_array($at->$last ?? null) ? $at->$last : [], $s->a); }
+    elseif (property_exists($s, 'x')) unset($at->$last); else $at->$last = $s->v ?? null;
+  } return $doc;
+}
+/* PHP lists are copied when read, so a list is reached through the record that holds it. */
+class Slot { public $o; public $k; public $up; function __construct($o, $k, $up = null) { $this->o = $o; $this->k = $k; $this->up = $up; } function get() { return $this->up ? $this->up->get()[$this->k] : $this->o->{$this->k}; } function set($v) { if ($this->up) { $l = $this->up->get(); $l[$this->k] = $v; $this->up->set($l); } else $this->o->{$this->k} = $v; } }
+function place($l, $k): ?int { if (!is_array($l) || !is_array($k) || !is_int($k[0] ?? null)) return null; $m = $k[1] ?? null; if (isset($l[$k[0]]) && ($m === null || mark($l[$k[0]]) === $m)) return $k[0]; if ($m !== null) foreach ($l as $i => $z) if (mark($z) === $m) return $i; return null; }
+function step($at, $k): array {
+  if (is_array($k)) { if (!($at instanceof Slot)) return [null, false]; $i = place($at->get(), $k); if ($i === null) return [null, false]; $z = $at->get()[$i]; return is_object($z) ? [$z, true] : (is_array($z) ? [new Slot(null, $i, $at), true] : [null, false]); }
+  if ($at instanceof Slot) return [null, false]; $k = (string) $k; if (!is_object($at) || $k === '' || $k[0] === "\0" || !property_exists($at, $k)) return [null, false]; $z = $at->$k; return is_object($z) ? [$z, true] : (is_array($z) ? [new Slot($at, $k), true] : [null, false]);
+}
+
+/* ---- all that a player may see of a mission ---- */
+function brief(int $gm, string $mid, $row): array {
+  $x = dec($row->body); $t = fn($v, $n = 4000) => is_string($v) ? mb_substr($v, 0, $n) : ''; $open = fn($l) => array_values(array_filter(is_array($l) ? $l : [], fn($z) => is_object($z) && ($z->open ?? false) === true && is_string($z->id ?? null)));
+  $team = []; foreach (q("SELECT d.owner, d.body, u.name AS who FROM docs d JOIN users u ON u.id=d.owner WHERE d.kind='agent' AND ((d.gm=? AND d.mid=?) OR d.owner=?)", $gm, $mid, $gm) as $r) {
+    $a = dec($r->body); if ((int) $r->owner === $gm && ($a->mission ?? '') !== $mid || ($a->player ?? true) === false) continue; $team[] = ['name' => $t($a->name ?? '', 80) ?: ($t($a->code ?? '', 80) ?: 'Unnamed agent'), 'who' => (int) $r->owner === $gm ? $t($a->owner ?? '', 60) : $r->who]; }
+  usort($team, fn($p, $q) => strcasecmp($p['name'], $q['name'])); $who = one('SELECT name FROM users WHERE id=?', $gm);
+  return ['id' => "x{$gm}_{$mid}", 'kind' => 'mission', 'guest' => true, 'admin' => '', 'by' => $who->name, 'name' => $t($x->name ?? '', 80), 'rules' => in_array($x->rules ?? '', ['o', 's', 'n'], true) ? $x->rules : '', 'status' => $t($x->status ?? '', 10), 'when' => $t($x->when ?? '', 80), 'place' => $t($x->place ?? '', 100),
+    'notes' => ($x->notesOpen ?? false) === true ? $t($x->notes ?? '') : '', 'goals' => array_map(fn($g) => ['id' => $t($g->id, 64), 'text' => $t($g->text ?? '', 400), 'done' => ($g->done ?? false) === true, 'open' => true], $open($x->goals ?? [])),
+    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? ''), 'open' => true], $open($x->cards ?? [])), 'team' => $team];
+}
+
+/* ---- what the page can ask for ---- */
+$do = [
+  'health' => fn($in) => ['ok' => (bool) db(), 'sqlite' => db()->query('SELECT sqlite_version()')->fetchColumn()],
+  'me' => function ($in) { $u = me(false); return ['me' => $u ? card($u) : null]; },
+  'signup' => function ($in) {
+    $ip = ip(); slow("up:$ip", 8, 3600); slow('up', 200, 86400); if (one('SELECT 1 FROM shut WHERE ip=? AND until>?', $ip, time())) stop('New accounts cannot be made from this connection right now.', 403); $e = email($in->email ?? null); $n = person($in->name ?? null); $p = secret($in->password ?? null); tried("up:$ip", 'up'); if (hostile($in->name ?? '') !== null) stop('Choose an ordinary name.');
+    if (one('SELECT 1 FROM users WHERE email=?', $e)) stop('There is already an account with that email. Sign in instead, or reset the password.', 409);
+    q('INSERT INTO users(email,name,pass,live,made) VALUES(?,?,?,?,?)', $e, $n, password_hash($p, PASSWORD_DEFAULT), bin2hex(random_bytes(12)), time()); $id = (int) db()->lastInsertId(); enter($id); tell($id); return ['me' => card(one('SELECT * FROM users WHERE id=?', $id))];
+  },
+  'login' => function ($in) {
+    $e = strtolower(text($in->email ?? '', 200)); $ip = ip(); slow("in:$ip:$e", 8, 900); slow("in:$ip", 40, 900); slow("in:$e", 60, 3600); $u = one('SELECT * FROM users WHERE email=?', $e); $p = is_string($in->password ?? null) ? $in->password : '';
+    if (!password_verify($p, $u ? $u->pass : '$2y$10$WmQcDG0amrr8J/WtJJNKsuzo4tl/YCKa4D5kGkQ1o.oopRso7hpcS') || !$u) { tried("in:$ip:$e", "in:$ip", "in:$e"); stop('That email and password do not match.', 403); }
+    if ($u->banned) stop(BANNED, 403);
+    if (password_needs_rehash($u->pass, PASSWORD_DEFAULT)) q('UPDATE users SET pass=? WHERE id=?', password_hash($p, PASSWORD_DEFAULT), $u->id); enter((int) $u->id); return ['me' => card($u)];
+  },
+  'logout' => function ($in) { $t = $_COOKIE['stationchief'] ?? ''; if (is_string($t)) q('DELETE FROM sessions WHERE hash=?', hash('sha256', $t)); cookie('', 1); return ['ok' => true]; },
+  'forgot' => function ($in) {
+    global $local, $box; $e = email($in->email ?? null); $ip = ip(); slow("fg:$ip", 6, 3600); slow("fg:$e", 3, 3600); tried("fg:$ip", "fg:$e"); $u = one('SELECT * FROM users WHERE email=? AND banned=0', $e);
+    if ($u) { $t = bin2hex(random_bytes(32)); q('DELETE FROM resets WHERE user=? OR until<?', $u->id, time()); q('INSERT INTO resets VALUES(?,?,?)', hash('sha256', $t), $u->id, time() + 3600); $link = ($local ? 'http://' . $_SERVER['HTTP_HOST'] . '/stationchief/' : HOME) . '#reset=' . $t;
+      $body = "Someone asked to reset the password for your Station Chief account.\n\nTo choose a new password, open this link within the next hour:\n$link\n\nIf it wasn't you, ignore this message. Your password has not changed.\n";
+      if ($local) file_put_contents($box . '/mail.txt', "To: $e\n$body"); elseif (!mail($e, 'Reset your Station Chief password', $body, "From: Station Chief <" . MAILFROM . ">\r\nContent-Type: text/plain; charset=utf-8", '-f' . MAILFROM)) error_log('stationchief: mail was not accepted'); }
+    return ['ok' => true];
+  },
+  'reset' => function ($in) {
+    slow('rs:' . ip(), 20, 3600); $t = is_string($in->token ?? null) ? $in->token : ''; $r = one('SELECT * FROM resets WHERE hash=? AND until>?', hash('sha256', $t), time()); if (!$r) { tried('rs:' . ip()); stop('That link has expired. Ask for a new one.', 403); }
+    $p = secret($in->password ?? null); q('UPDATE users SET pass=? WHERE id=?', password_hash($p, PASSWORD_DEFAULT), $r->user); q('DELETE FROM resets WHERE user=?', $r->user); q('DELETE FROM sessions WHERE user=?', $r->user); enter((int) $r->user); return ['me' => card(one('SELECT * FROM users WHERE id=?', $r->user))];
+  },
+  'rename' => function ($in) { $u = me(); guard($u, $in->name ?? ''); q('UPDATE users SET name=? WHERE id=?', person($in->name ?? null), $u->id); foreach (q('SELECT gm, mid FROM members WHERE user=?', $u->id)->fetchAll() as $m) tell($m->gm, ...membersOf((int) $m->gm, $m->mid)); rev(); tell($u->id); return ['me' => card(one('SELECT * FROM users WHERE id=?', $u->id))]; },
+  'password' => function ($in) { $u = me(); slow("pw:{$u->id}", 8, 900); if (!password_verify(is_string($in->old ?? null) ? $in->old : '', $u->pass)) { tried("pw:{$u->id}"); stop('The current password is not right.', 403); } q('UPDATE users SET pass=? WHERE id=?', password_hash(secret($in->password ?? null), PASSWORD_DEFAULT), $u->id); q('DELETE FROM sessions WHERE user=?', $u->id); enter((int) $u->id); return ['ok' => true]; },
+  'close' => function ($in) {
+    global $liveDir; $u = me(); slow("pw:{$u->id}", 8, 900); if (!password_verify(is_string($in->password ?? null) ? $in->password : '', $u->pass)) { tried("pw:{$u->id}"); stop('That password is not right.', 403); }
+    foreach (q('SELECT gm, mid FROM members WHERE user=?', $u->id)->fetchAll() as $m) { q('INSERT INTO news VALUES(?,?,?)', $m->gm, $m->mid, "{$u->name} left as a player."); tell($m->gm); } foreach (q('SELECT DISTINCT user FROM members WHERE gm=?', $u->id)->fetchAll(PDO::FETCH_COLUMN) as $p) tell($p);
+    q('DELETE FROM users WHERE id=?', $u->id); rev(); @unlink("$liveDir/{$u->live}.txt"); cookie('', 1); return ['ok' => true];
+  },
+
+  'sync' => function ($in) {
+    $u = me(); $i = (int) $u->id; $since = (int) ($in->since ?? 0); $docs = []; $ids = [];
+    foreach (q('SELECT id, rev, CASE WHEN rev>? THEN body END AS body FROM docs WHERE owner=?', $since, $i) as $r) { $ids[] = $r->id; if ($r->body !== null) $docs[] = ['id' => $r->id, 'rev' => (int) $r->rev, 'doc' => dec($r->body)]; }
+    foreach (q('SELECT d.*, w.name AS who FROM docs d JOIN members m ON m.gm=d.gm AND m.mid=d.mid AND m.user=d.owner JOIN users w ON w.id=d.owner WHERE d.gm=?', $i)->fetchAll() as $r) {
+      $id = "x{$r->owner}_{$r->id}"; $ids[] = $id; $new = $r->seen !== $r->body; if ($r->rev <= $since && !$new) continue; $one = ['id' => $id, 'rev' => (int) $r->rev, 'who' => $r->who, 'doc' => dec(forAdmin($r->body, $i, $r->mid))]; $one['doc']->id = $id;
+      if ($new) { $one['was'] = $r->seen === null ? null : dec(forAdmin($r->seen, $i, $r->mid)); if ($one['was']) $one['was']->id = $id; q('UPDATE docs SET seen=body WHERE owner=? AND id=?', $r->owner, $r->id); } $docs[] = $one; }
+    $briefs = []; foreach (q("SELECT m.gm, m.mid, d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=?", $i)->fetchAll() as $r) $briefs[] = brief((int) $r->gm, $r->mid, $r);
+    $players = []; foreach (q('SELECT m.mid, u.id, u.name FROM members m JOIN users u ON u.id=m.user WHERE m.gm=? ORDER BY u.name', $i) as $r) $players[$r->mid][] = ['id' => (int) $r->id, 'name' => $r->name];
+    $codes = []; foreach (q('SELECT mid, code FROM codes WHERE gm=?', $i) as $r) $codes[$r->mid] = $r->code; $news = q('SELECT mid, text FROM news WHERE gm=?', $i)->fetchAll(); if ($news) q('DELETE FROM news WHERE gm=?', $i);
+    return ['rev' => nowRev(), 'me' => card($u), 'docs' => $docs, 'ids' => $ids, 'briefs' => $briefs, 'players' => (object) $players, 'codes' => (object) $codes, 'news' => $news];
+  },
+
+  'save' => function ($in) {
+    $u = me(); guard($u, $in); $i = (int) $u->id; [$own, $id] = split(is_string($in->id ?? null) ? $in->id : ''); if (!isId($id)) stop('That record is damaged.'); $theirs = $own !== 0; if ($theirs && $own === $i) stop('That record is damaged.'); $own = $own ?: $i;
+    $r = one('SELECT * FROM docs WHERE owner=? AND id=?', $own, $id);
+    if ($theirs && (!$r || (int) $r->gm !== $i || $r->kind !== 'agent' || !one('SELECT 1 FROM members WHERE gm=? AND mid=? AND user=?', $i, $r->mid, $own))) stop('That agent is no longer on your mission.', 403);
+    if (property_exists($in, 'steps') && is_array($in->steps)) {
+      if (!$r) stop('That record was deleted.', 410); $steps = $theirs ? dec(forPlayer(enc($in->steps), $i)) : $in->steps; $d = apply(dec($r->body), $steps); $d->id = $id;
+    } else { if ($theirs) stop('That change could not be read.'); $d = $in->doc ?? null; if (!is_object($d) || ($d->id ?? null) !== $id) stop('That record is damaged.'); }
+    $kind = kindOf($d); if ($r && $kind !== $r->kind) stop('That record is damaged.');
+    if ($theirs) { $to = is_string($d->mission ?? null) ? $d->mission : ''; if ($to !== '') { [$g, $mid] = split($to); if ($g !== $i || !one("SELECT 1 FROM docs WHERE owner=? AND id=? AND kind='mission'", $i, $mid)) stop('That mission is not yours.', 403); q('INSERT OR IGNORE INTO members VALUES(?,?,?)', $i, $mid, $own); } }
+    $body = enc($d); if (strlen($body) > MAX_DOC) stop('That is too large to save. Try a smaller photo.', 413);
+    if (!$r) { $all = one('SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(body)),0) AS b FROM docs WHERE owner=?', $own); if ($all->n >= MAX_DOCS || $all->b + strlen($body) > MAX_ALL) stop('Your account is full. Delete something you no longer need first.', 413); }
+    [$gm, $mid] = sharedOn($own, $d, $kind); $rev = rev(); $seen = $r->seen ?? null; $moved = $r && ((int) $r->gm !== (int) $gm || $r->mid !== $mid);
+    if ($gm === null || $moved) $seen = null; if ($theirs && $gm !== null) $seen = $moved || $seen === null || $seen === $r->body ? $body : enc(apply(dec($seen), $steps));
+    if (!$r) q('INSERT INTO docs VALUES(?,?,?,?,?,?,?,?)', $own, $id, $kind, $body, $seen, $gm, $mid, $rev); else q('UPDATE docs SET body=?, seen=?, gm=?, mid=?, rev=? WHERE owner=? AND id=?', $body, $seen, $gm, $mid, $rev, $own, $id);
+    if ($r && $r->gm && $moved) { tell($r->gm, ...membersOf((int) $r->gm, $r->mid)); if (!$theirs) q('INSERT INTO news VALUES(?,?,?)', $r->gm, $r->mid, (text($d->name ?? '', 80) ?: text($d->code ?? '', 80) ?: 'An agent') . ' left the mission.'); }
+    tell($own, $gm); if ($gm && (!$r || $moved)) tell(...membersOf((int) $gm, $mid)); if ($kind === 'mission') tell(...membersOf($own, $id)); elseif ($kind === 'agent' && !$theirs && isId($d->mission ?? null)) tell(...membersOf($own, $d->mission));
+    $back = ['rev' => $rev]; if ($r && (int) ($in->base ?? 0) !== (int) $r->rev && !($theirs && $gm === null)) { $x = $theirs ? dec(forAdmin($body, $i, (string) $mid)) : $d; if ($theirs) $x->id = "x{$own}_{$id}"; $back['doc'] = $x; } return $back;
+  },
+  'del' => function ($in) {
+    $u = me(); $i = (int) $u->id; $id = $in->id ?? null; if (!isId($id) || split($id)[0]) stop('Only its player can delete that agent.', 403); $r = one('SELECT * FROM docs WHERE owner=? AND id=?', $i, $id); if (!$r) return ['rev' => nowRev()];
+    if ($r->kind === 'mission') { foreach (membersOf($i, $id) as $p) tell($p); q('DELETE FROM members WHERE gm=? AND mid=?', $i, $id); q('DELETE FROM codes WHERE gm=? AND mid=?', $i, $id); q('UPDATE docs SET gm=NULL, mid=NULL, seen=NULL WHERE gm=? AND mid=?', $i, $id); }
+    if ($r->gm) { $d = dec($r->body); q('INSERT INTO news VALUES(?,?,?)', $r->gm, $r->mid, (text($d->name ?? '', 80) ?: text($d->code ?? '', 80) ?: 'An agent') . ' was deleted by the player.'); tell($r->gm, ...membersOf((int) $r->gm, $r->mid)); }
+    q('DELETE FROM docs WHERE owner=? AND id=?', $i, $id); $v = rev(); tell($i); return ['rev' => $v];
+  },
+
+  /* for the site owner only */
+  'accounts' => function ($in) { boss(); $n = fn($s) => (int) q('SELECT COUNT(*) FROM users WHERE last>?', time() - $s)->fetchColumn(); return ['all' => (int) q('SELECT COUNT(*) FROM users')->fetchColumn(), 'week' => $n(7 * 86400), 'day' => $n(86400), 'list' => q("SELECT u.id, u.name, u.email, u.made, u.last, u.banned, u.why, (SELECT COUNT(*) FROM docs d WHERE d.owner=u.id AND d.kind='agent') AS agents FROM users u ORDER BY u.banned DESC, u.last DESC LIMIT 500")->fetchAll()]; },
+  'suspend' => function ($in) { $u = boss(); $x = one('SELECT * FROM users WHERE id=?', (int) ($in->id ?? 0)); if (!$x || (int) $x->id === (int) $u->id) stop('That account cannot be suspended.'); ban($x, 'Suspended by the site owner.'); return ['ok' => true]; },
+  'restore' => function ($in) { boss(); $x = one('SELECT * FROM users WHERE id=?', (int) ($in->id ?? 0)); if (!$x) stop('That account is gone.', 404); q("UPDATE users SET banned=0, why='' WHERE id=?", $x->id); q('DELETE FROM shut WHERE ip=?', $x->ip); return ['ok' => true]; },
+
+  'invite' => function ($in) {
+    $u = me(); $i = (int) $u->id; $m = $in->mission ?? null; if (!isId($m) || !one("SELECT 1 FROM docs WHERE owner=? AND id=? AND kind='mission'", $i, $m)) stop('That mission is not yours.', 403); q('DELETE FROM codes WHERE gm=? AND mid=?', $i, $m); if (($in->off ?? false) === true) { rev(); tell($i); return ['code' => '']; }
+    $abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; $c = ''; for ($n = 0; $n < 10; $n++) $c .= $abc[random_int(0, 30)]; q('INSERT INTO codes VALUES(?,?,?)', $i, $m, $c); rev(); tell($i); return ['code' => $c];
+  },
+  'join' => function ($in) {
+    $u = me(); $i = (int) $u->id; slow("jn:$i", 15, 900); slow('jn:' . ip(), 40, 900); $c = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', is_string($in->code ?? null) ? $in->code : '') ?? ''); $r = one("SELECT c.gm, c.mid FROM codes c JOIN docs d ON d.owner=c.gm AND d.id=c.mid WHERE c.code=?", $c);
+    if (!$r) { tried("jn:$i", 'jn:' . ip()); stop('No mission uses that code. Check it with your Admin.', 404); } if ((int) $r->gm === $i) stop('That is your own mission. Give the code to your players.', 409);
+    if (!one('SELECT 1 FROM members WHERE gm=? AND mid=? AND user=?', $r->gm, $r->mid, $i)) { if (count(membersOf((int) $r->gm, $r->mid)) >= 60) stop('That mission is full.', 409); q('INSERT INTO members VALUES(?,?,?)', $r->gm, $r->mid, $i); q('INSERT INTO news VALUES(?,?,?)', $r->gm, $r->mid, "{$u->name} joined as a player."); }
+    rev(); tell($i, $r->gm); return ['mission' => "x{$r->gm}_{$r->mid}"];
+  },
+  'leave' => function ($in) {                              // a player leaves, or the Admin removes one; their agents stay their own
+    $u = me(); $i = (int) $u->id; [$gm, $mid] = split(is_string($in->mission ?? null) ? $in->mission : ''); if ($gm) $p = $i; else { $gm = $i; $p = (int) ($in->player ?? 0); } if (!isId($mid) || !one('SELECT 1 FROM members WHERE gm=? AND mid=? AND user=?', $gm, $mid, $p)) return ['ok' => true];
+    $who = one('SELECT name FROM users WHERE id=?', $p); foreach (q('SELECT id, body FROM docs WHERE owner=? AND gm=? AND mid=?', $p, $gm, $mid)->fetchAll() as $r) { $d = dec($r->body); $d->mission = ''; q('UPDATE docs SET body=?, gm=NULL, mid=NULL, seen=NULL, rev=? WHERE owner=? AND id=?', enc($d), rev(), $p, $r->id); }
+    $all = membersOf($gm, $mid); q('DELETE FROM members WHERE gm=? AND mid=? AND user=?', $gm, $mid, $p); q('INSERT INTO news VALUES(?,?,?)', $gm, $mid, $p === $i ? "{$who->name} left as a player." : "{$who->name} was removed as a player."); rev(); tell($gm, ...$all); return ['ok' => true];
+  },
+];
+
+try {
+  $a = $_GET['a'] ?? ''; if (!is_string($a) || !isset($do[$a])) stop('Not found.', 404);
+  if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_STATION_CHIEF'] ?? '') !== '1') stop('Not found.', 404);       // another web site cannot send this header
+  if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > MAX_BODY) stop('That is too large to save. Try a smaller photo.', 413);
+  $raw = file_get_contents('php://input', false, null, 0, MAX_BODY + 1); if (strlen($raw) > MAX_BODY) stop('That is too large to save. Try a smaller photo.', 413);
+  try { $in = $raw === '' ? new stdClass : dec($raw); } catch (JsonException $e) { stop('That could not be read.'); } if (!is_object($in)) stop('That could not be read.');
+  db()->exec('BEGIN IMMEDIATE'); try { $r = $do[$a]($in); db()->exec('COMMIT'); } catch (Stop $e) { db()->exec('COMMIT'); throw $e; } catch (Throwable $e) { db()->exec('ROLLBACK'); throw $e; }      // a refusal still counts as a try
+  spread(); if ($a === 'sync') spare(); out($r);
+} catch (Stop $e) { try { spread(); } catch (Throwable $x) {} out(['error' => $e->getMessage()] + $e->more, $e->getCode()); }
+catch (Throwable $e) { error_log('stationchief: ' . $e->getMessage() . ' at ' . $e->getLine()); out(['error' => 'The server had a problem. Try again in a moment.'], 500); }
