@@ -1,4 +1,4 @@
 # Station Chief
-The website copy of Station Chief. Everything in `public/` is copied to w4creations.com/stationchief whenever it changes.
+The website copy of Station Chief, an unofficial toolkit for the Top Secret RPG. It runs at https://w4creations.com/stationchief.
 
-The copy the site had before the latest update is kept on the server, outside the public folder, as `stationchief.previous`.
+Opening https://w4creations.com/stationchief-update.php copies the newest `public/` folder from here to the site. The copy it replaces is kept on the server, outside the public folder, as `stationchief.previous`.
