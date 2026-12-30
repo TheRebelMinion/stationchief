@@ -6,10 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: website
+concurrency:
+  group: website
+  cancel-in-progress: true
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       SITE: w4creations.com
