@@ -173,6 +173,7 @@
     AR-15 / M16|5.56x45mm|500|12 10 8 6 x|F 3d20 2d20 1d20 x|30|5|60
     Dragunov|7.62x54mmR|900|12 10 8 6 4|F F F F 2d20|10|2|0
     Barrett M82|.50 BMG|2000|12 12 10 8 6|F F F F 3d20|10|2|0`)) put('Long guns', k, { gun: 'long', ammo, eff: +eff * 3, acc: acc(a), dmg: dmg(w), cap: +cap, rof: +rof, auto: +auto });
+  put('Long guns', 'FAMAS G2', { gun: 'long', ammo: '5.56x45mm', eff: 1500, acc: acc('12 10 8 6 x'), dmg: dmg('3d20 4d12 3d12 2d12 x'), cap: 30, rof: 5, auto: 60, src: 'The White Queen' });
   const small = (g, x, t) => { for (const [k, w, note, cost] of list(t)) put(g, k, { dmg1: w, note: note || '', cost: +cost || 0, ...x }); };
   small('Hand-held weapons', { melee: true }, `Baton|d4|
     Billy club|d4|
