@@ -34,6 +34,7 @@ function db(): PDO {
     CREATE TABLE IF NOT EXISTS news(gm INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, mid TEXT NOT NULL, text TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('rev', 1);
     PRAGMA user_version=1; COMMIT;");
+  if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 2) $db->exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, type TEXT NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL, size INTEGER NOT NULL, made INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS images_o ON images(owner); PRAGMA user_version=2; COMMIT;");
   return $db;
 }
 function q(string $sql, ...$v): PDOStatement { $s = db()->prepare($sql); $s->execute($v); return $s; }
@@ -43,7 +44,7 @@ function nowRev(): int { return (int) q("SELECT v FROM meta WHERE k='rev'")->fet
 /* one spare copy a day, kept for a week */
 function spare(): void {
   global $box; $f = $box . '/spare-' . gmdate('Y-m-d') . '.sqlite'; if (is_file($f)) return; $h = @fopen($box . '/spare.lock', 'c'); if (!$h || !flock($h, LOCK_EX | LOCK_NB)) return;
-  try { if (!is_file($f)) db()->exec('VACUUM INTO ' . db()->quote($f)); $l = glob($box . '/spare-*.sqlite'); sort($l); foreach (array_slice($l, 0, -7) as $o) unlink($o); } catch (Throwable $e) { error_log('stationchief spare: ' . $e->getMessage()); }
+  try { if (!is_file($f)) db()->exec('VACUUM INTO ' . db()->quote($f)); $l = glob($box . '/spare-*.sqlite'); sort($l); foreach (array_slice($l, 0, -7) as $o) unlink($o); sweep(); } catch (Throwable $e) { error_log('stationchief spare: ' . $e->getMessage()); }
 }
 
 /* ---- telling open pages that something changed: a tiny file each page can check without waking the server ---- */
@@ -134,6 +135,49 @@ function step($at, $k): array {
   if ($at instanceof Slot) return [null, false]; $k = (string) $k; if (!is_object($at) || $k === '' || $k[0] === "\0" || !property_exists($at, $k)) return [null, false]; $z = $at->$k; return is_object($z) ? [$z, true] : (is_array($z) ? [new Slot($at, $k), true] : [null, false]);
 }
 
+/* ---- pictures: maps and handouts, kept outside the public folder and sent only to people who may see them ---- */
+const MAX_IMG = 3500000, MAX_IMGS = 150000000, IMG_COUNT = 400;
+function imgFile(string $id): string { global $box; return "$box/images/$id"; }
+function dropImage(string $id): void { q('DELETE FROM images WHERE id=?', $id); foreach (glob(imgFile($id) . '*') ?: [] as $f) @unlink($f); }
+function mapsOf($x): array { return array_values(array_filter(is_array($x->maps ?? null) ? $x->maps : [], fn($m) => is_object($m) && is_string($m->id ?? null) && is_string($m->img ?? null) && preg_match('/^[0-9a-f]{32}$/', $m->img))); }
+/* The covered parts as whole shares of the picture, or null when they make no sense; then the picture is not shown at all. */
+function coversOf($m): ?array {
+  if (!property_exists($m, 'covers') || $m->covers === null) return []; if (!is_array($m->covers) || count($m->covers) > 2000) return null; $out = [];
+  foreach ($m->covers as $c) { if (!is_object($c)) return null; $v = []; foreach (['x', 'y', 'w', 'h'] as $k) { $n = $c->$k ?? null; if ((!is_int($n) && !is_float($n)) || !is_finite((float) $n)) return null; $v[] = max(0.0, min(1.0, (float) $n)); } $out[] = $v; } return $out;
+}
+function under(array $covers, float $x, float $y): bool { foreach ($covers as [$a, $b, $w, $h]) if ($x >= $a && $x <= $a + $w && $y >= $b && $y <= $b + $h) return true; return false; }
+function coverKey(array $covers): string { return $covers ? substr(hash('sha256', enc($covers)), 0, 16) : 'all'; }
+function sendImage(string $file, string $type): void { header('Content-Type: ' . $type); header('Content-Length: ' . filesize($file)); header('Cache-Control: private, max-age=86400'); header("Content-Security-Policy: default-src 'none'; sandbox"); header('Content-Disposition: inline'); readfile($file); exit; }
+function image(): void {
+  $u = me(); $id = $_GET['i'] ?? ''; if (!is_string($id) || !preg_match('/^[0-9a-f]{32}$/', $id)) stop('Not found.', 404); $r = one('SELECT * FROM images WHERE id=?', $id); $f = imgFile($id); if (!$r || !is_file($f)) stop('Not found.', 404);
+  if ((int) $r->owner === (int) $u->id) sendImage($f, $r->type);
+  foreach (q("SELECT d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=? AND m.gm=?", $u->id, $r->owner)->fetchAll() as $d) foreach (mapsOf(dec($d->body)) as $m) {
+    if ($m->img !== $id || ($m->open ?? false) !== true) continue; $c = coversOf($m); if ($c === null) continue; if (!$c) sendImage($f, $r->type);
+    if (!function_exists('imagecreatefromstring')) continue; $cut = $f . '.' . coverKey($c) . '.jpg';
+    if (!is_file($cut)) { @ini_set('memory_limit', '512M'); $g = @imagecreatefromstring((string) file_get_contents($f)); if (!$g) continue; $w = imagesx($g); $h = imagesy($g); $flat = imagecreatetruecolor($w, $h); imagefill($flat, 0, 0, imagecolorallocate($flat, 255, 255, 255)); imagecopy($flat, $g, 0, 0, 0, 0, $w, $h); $ink = imagecolorallocate($flat, 28, 32, 36);
+      foreach ($c as [$x, $y, $cw, $ch]) imagefilledrectangle($flat, (int) floor($x * $w) - 1, (int) floor($y * $h) - 1, (int) ceil(($x + $cw) * $w) + 1, (int) ceil(($y + $ch) * $h) + 1, $ink);
+      foreach (glob($f . '.*.jpg') ?: [] as $o) if (filemtime($o) < time() - 3600) @unlink($o); $tmp = $cut . '.' . bin2hex(random_bytes(4)); if (!imagejpeg($flat, $tmp, 86)) continue; rename($tmp, $cut); }
+    sendImage($cut, 'image/jpeg'); }
+  stop('Not found.', 404);
+}
+function upload(): array {
+  global $box; $u = me(); slow("im:{$u->id}", 300, 3600); $raw = file_get_contents('php://input', false, null, 0, MAX_IMG + 1); if (strlen($raw) > MAX_IMG) stop('That picture is too large.', 413); $i = @getimagesizefromstring($raw);
+  if (!$i || !in_array($i[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG], true) || $i[0] < 8 || $i[1] < 8 || $i[0] > 4000 || $i[1] > 4000) stop('That file is not a picture this site can use.'); $have = one('SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS b FROM images WHERE owner=?', $u->id); if ($have->n >= IMG_COUNT || $have->b + strlen($raw) > MAX_IMGS) stop('Your account has no room for more pictures. Remove some maps you no longer need first.', 413);
+  if (!is_dir("$box/images") && !@mkdir("$box/images", 0700)) stop('Pictures are not set up on this server yet.', 503); $id = bin2hex(random_bytes(16)); if (file_put_contents(imgFile($id), $raw) !== strlen($raw)) { @unlink(imgFile($id)); stop('The server has no room for that picture.', 507); }
+  q('INSERT INTO images VALUES(?,?,?,?,?,?,?)', $id, $u->id, $i[2] === IMAGETYPE_PNG ? 'image/png' : 'image/jpeg', $i[0], $i[1], strlen($raw), time()); tried("im:{$u->id}"); return ['img' => $id, 'w' => $i[0], 'h' => $i[1]];
+}
+/* once a day: pictures that no mission uses any more, and files left behind by deleted accounts */
+function sweep(): void {
+  foreach (q('SELECT id, owner FROM images WHERE made<?', time() - 2 * 86400)->fetchAll() as $r) if (!one("SELECT 1 FROM docs WHERE owner=? AND kind='mission' AND instr(body, ?)>0", $r->owner, $r->id)) dropImage($r->id);
+  global $box; foreach (glob("$box/images/*") ?: [] as $f) if (filemtime($f) < time() - 86400 && !one('SELECT 1 FROM images WHERE id=?', substr(basename($f), 0, 32))) @unlink($f);
+}
+/* what a player gets of the maps: only shared ones, only shared pins, and nothing that lies under a cover */
+function mapsFor($x): array {
+  $out = []; $t = fn($v, $n) => is_string($v) ? mb_substr($v, 0, $n) : ''; foreach (mapsOf($x) as $m) { if (($m->open ?? false) !== true) continue; $c = coversOf($m); if ($c === null) continue; $pins = [];
+    foreach (is_array($m->pins ?? null) ? $m->pins : [] as $p) { if (!is_object($p) || ($p->open ?? false) !== true || !is_numeric($p->x ?? null) || !is_numeric($p->y ?? null) || under($c, (float) $p->x, (float) $p->y)) continue; $pins[] = ['id' => $t($p->id ?? '', 40), 'x' => (float) $p->x, 'y' => (float) $p->y, 'label' => $t($p->label ?? '', 80), 'kind' => in_array($p->kind ?? '', ['a', 'm', 'n'], true) ? $p->kind : 'n']; }
+    $out[] = ['id' => $t($m->id, 40), 'img' => $m->img, 'v' => coverKey($c), 'name' => $t($m->name ?? '', 100), 'kind' => ($m->kind ?? '') === 'h' ? 'h' : 'm', 'w' => (int) ($m->w ?? 0), 'h' => (int) ($m->h ?? 0), 'pins' => $pins]; } return $out;
+}
+
 /* ---- all that a player may see of a mission ---- */
 function brief(int $gm, string $mid, $row): array {
   $x = dec($row->body); $t = fn($v, $n = 4000) => is_string($v) ? mb_substr($v, 0, $n) : ''; $open = fn($l) => array_values(array_filter(is_array($l) ? $l : [], fn($z) => is_object($z) && ($z->open ?? false) === true && is_string($z->id ?? null)));
@@ -142,12 +186,13 @@ function brief(int $gm, string $mid, $row): array {
   usort($team, fn($p, $q) => strcasecmp($p['name'], $q['name'])); $who = one('SELECT name FROM users WHERE id=?', $gm);
   return ['id' => "x{$gm}_{$mid}", 'kind' => 'mission', 'guest' => true, 'admin' => '', 'by' => $who->name, 'name' => $t($x->name ?? '', 80), 'rules' => in_array($x->rules ?? '', ['o', 's', 'n'], true) ? $x->rules : '', 'status' => $t($x->status ?? '', 10), 'when' => $t($x->when ?? '', 80), 'place' => $t($x->place ?? '', 100),
     'notes' => ($x->notesOpen ?? false) === true ? $t($x->notes ?? '') : '', 'goals' => array_map(fn($g) => ['id' => $t($g->id, 64), 'text' => $t($g->text ?? '', 400), 'done' => ($g->done ?? false) === true, 'open' => true], $open($x->goals ?? [])),
-    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? ''), 'open' => true], $open($x->cards ?? [])), 'team' => $team];
+    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? ''), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x)];
 }
 
 /* ---- what the page can ask for ---- */
 $do = [
-  'health' => fn($in) => ['ok' => (bool) db(), 'sqlite' => db()->query('SELECT sqlite_version()')->fetchColumn()],
+  'health' => fn($in) => ['ok' => (bool) db(), 'sqlite' => db()->query('SELECT sqlite_version()')->fetchColumn(), 'pictures' => function_exists('imagecreatefromstring')],
+  'dropimage' => function ($in) { $u = me(); $i = $in->img ?? null; if (is_string($i) && one('SELECT 1 FROM images WHERE id=? AND owner=?', $i, $u->id)) dropImage($i); return ['ok' => true]; },
   'me' => function ($in) { $u = me(false); return ['me' => $u ? card($u) : null]; },
   'signup' => function ($in) {
     $ip = ip(); slow("up:$ip", 8, 3600); slow('up', 200, 86400); if (one('SELECT 1 FROM shut WHERE ip=? AND until>?', $ip, time())) stop('New accounts cannot be made from this connection right now.', 403); $e = email($in->email ?? null); $n = person($in->name ?? null); $p = secret($in->password ?? null); tried("up:$ip", 'up'); if (hostile($in->name ?? '') !== null) stop('Choose an ordinary name.');
@@ -177,7 +222,7 @@ $do = [
   'close' => function ($in) {
     global $liveDir; $u = me(); slow("pw:{$u->id}", 8, 900); if (!password_verify(is_string($in->password ?? null) ? $in->password : '', $u->pass)) { tried("pw:{$u->id}"); stop('That password is not right.', 403); }
     foreach (q('SELECT gm, mid FROM members WHERE user=?', $u->id)->fetchAll() as $m) { q('INSERT INTO news VALUES(?,?,?)', $m->gm, $m->mid, "{$u->name} left as a player."); tell($m->gm); } foreach (q('SELECT DISTINCT user FROM members WHERE gm=?', $u->id)->fetchAll(PDO::FETCH_COLUMN) as $p) tell($p);
-    q('DELETE FROM users WHERE id=?', $u->id); rev(); @unlink("$liveDir/{$u->live}.txt"); cookie('', 1); return ['ok' => true];
+    foreach (q('SELECT id FROM images WHERE owner=?', $u->id)->fetchAll(PDO::FETCH_COLUMN) as $g) dropImage($g); q('DELETE FROM users WHERE id=?', $u->id); rev(); @unlink("$liveDir/{$u->live}.txt"); cookie('', 1); return ['ok' => true];
   },
 
   'sync' => function ($in) {
@@ -212,7 +257,7 @@ $do = [
   },
   'del' => function ($in) {
     $u = me(); $i = (int) $u->id; $id = $in->id ?? null; if (!isId($id) || split($id)[0]) stop('Only its player can delete that agent.', 403); $r = one('SELECT * FROM docs WHERE owner=? AND id=?', $i, $id); if (!$r) return ['rev' => nowRev()];
-    if ($r->kind === 'mission') { foreach (membersOf($i, $id) as $p) tell($p); q('DELETE FROM members WHERE gm=? AND mid=?', $i, $id); q('DELETE FROM codes WHERE gm=? AND mid=?', $i, $id); q('UPDATE docs SET gm=NULL, mid=NULL, seen=NULL WHERE gm=? AND mid=?', $i, $id); }
+    if ($r->kind === 'mission') { foreach (mapsOf(dec($r->body)) as $g) if (one('SELECT 1 FROM images WHERE id=? AND owner=?', $g->img, $i)) dropImage($g->img); foreach (membersOf($i, $id) as $p) tell($p); q('DELETE FROM members WHERE gm=? AND mid=?', $i, $id); q('DELETE FROM codes WHERE gm=? AND mid=?', $i, $id); q('UPDATE docs SET gm=NULL, mid=NULL, seen=NULL WHERE gm=? AND mid=?', $i, $id); }
     if ($r->gm) { $d = dec($r->body); q('INSERT INTO news VALUES(?,?,?)', $r->gm, $r->mid, (text($d->name ?? '', 80) ?: text($d->code ?? '', 80) ?: 'An agent') . ' was deleted by the player.'); tell($r->gm, ...membersOf((int) $r->gm, $r->mid)); }
     q('DELETE FROM docs WHERE owner=? AND id=?', $i, $id); $v = rev(); tell($i); return ['rev' => $v];
   },
@@ -240,7 +285,9 @@ $do = [
 ];
 
 try {
-  $a = $_GET['a'] ?? ''; if (!is_string($a) || !isset($do[$a])) stop('Not found.', 404);
+  $a = $_GET['a'] ?? ''; if ($a === 'img' && $_SERVER['REQUEST_METHOD'] === 'GET') image(); if ($a === 'upload' && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_SERVER['HTTP_X_STATION_CHIEF'] ?? '') === '1') out(upload());
+  if ($a === 'health' && $_SERVER['REQUEST_METHOD'] === 'GET') out(['ok' => (bool) db(), 'pictures' => function_exists('imagecreatefromstring')]);
+  if (!is_string($a) || !isset($do[$a])) stop('Not found.', 404);
   if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_X_STATION_CHIEF'] ?? '') !== '1') stop('Not found.', 404);       // another web site cannot send this header
   if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > MAX_BODY) stop('That is too large to save. Try a smaller photo.', 413);
   $raw = file_get_contents('php://input', false, null, 0, MAX_BODY + 1); if (strlen($raw) > MAX_BODY) stop('That is too large to save. Try a smaller photo.', 413);
