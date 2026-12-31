@@ -56,7 +56,7 @@
     drawDice();
   }
   /* the adventure step by step: only the Admin ever sees this */
-  const scenes = () => list(m().scenes), para = t => esc(t).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+  const scenes = () => list(m().scenes), plainPara = t => t.trim() ? esc(t.trim()).split(/\n{2,}/).map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('') : '', para = t => String(t).split(/\[Read aloud\]([\s\S]*?)\[End\]/).map((p, i) => i % 2 ? `<blockquote>${plainPara(p)}</blockquote>` : plainPara(p)).join('');
   function sceneWho(z) { return (Array.isArray(z.who) ? z.who : []).map(ref => { const [k, i] = String(ref).split('.'); if (k !== 'l') { const p = who(ref); return p && { ref, name: p.name, more: lifeText(p), down: p.down, refs: [ref] }; } const s = crews().find(q => q.id === i); return s && { ref, name: s.name, more: `${s.men.filter(q => !manOf(s.id, q.id, s).down).length} of ${s.men.length} standing`, refs: s.men.map(q => `m.${s.id}.${q.id}`) }; }).filter(Boolean); }
   function drawScenes() {
     const l = scenes(), q = (U.sq || '').toLowerCase(), left = l.filter(z => !z.done), shown = l.filter(z => (!U.shide || !z.done || z.id === U.scene) && (!q || [z.name, z.text, z.note].join(' ').toLowerCase().includes(q))), maps = window.MAPS && list(m().maps);
