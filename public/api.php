@@ -35,6 +35,7 @@ function db(): PDO {
     CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER NOT NULL); INSERT OR IGNORE INTO meta VALUES('rev', 1);
     PRAGMA user_version=1; COMMIT;");
   if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 2) $db->exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, type TEXT NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL, size INTEGER NOT NULL, made INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS images_o ON images(owner); PRAGMA user_version=2; COMMIT;");
+  if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 3) $db->exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS stats(day TEXT NOT NULL, k TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, k)); CREATE TABLE IF NOT EXISTS visitors(day TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY(day, v)); CREATE TABLE IF NOT EXISTS salt(day TEXT PRIMARY KEY, v TEXT NOT NULL); PRAGMA user_version=3; COMMIT;");
   return $db;
 }
 function q(string $sql, ...$v): PDOStatement { $s = db()->prepare($sql); $s->execute($v); return $s; }
@@ -92,6 +93,7 @@ function guard($u, $in): void {
   $h = hostile($in); if ($h === null) return; if (owns($u)) stop('That text looks like attack code, so it was not saved.', 400);
   ban($u, 'Sent: ' . $h); q('INSERT OR REPLACE INTO shut VALUES(?,?)', ip(), time() + 7 * 86400); cookie('', 1); $e = new Stop(BANNED, 403); $e->more = ['banned' => true]; throw $e;
 }
+function today(?int $t = null): string { return (new DateTimeImmutable('@' . ($t ?? time())))->setTimezone(new DateTimeZone('America/Los_Angeles'))->format('Y-m-d'); }
 function boss() { $u = me(); if (!owns($u)) stop('Not found.', 404); return $u; }
 
 /* ---- records ---- */
@@ -262,7 +264,22 @@ $do = [
     q('DELETE FROM docs WHERE owner=? AND id=?', $i, $id); $v = rev(); tell($i); return ['rev' => $v];
   },
 
+  /* usage counts. No names, addresses or accounts are kept: visitors in a day are told apart by a scrambled mark whose key is thrown away the next day */
+  'seen' => function ($in) {
+    $u = me(false); $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''); if (($u && owns($u)) || $ua === '' || preg_match('/bot|crawl|spider|slurp|preview|headless|lighthouse|curl|python|facebookexternalhit/i', $ua)) return ['ok' => true];
+    $w = 'st:' . ip(); if ((int) q('SELECT COUNT(*) FROM tries WHERE what=? AND t>?', $w, time() - 3600)->fetchColumn() >= 120) return ['ok' => true]; tried($w); $day = today(); $add = fn($k) => q('INSERT INTO stats VALUES(?,?,1) ON CONFLICT(day, k) DO UPDATE SET n=n+1', $day, $k);
+    if (($in->first ?? false) === true) {
+      $add('visits'); $add($u ? 'who:in' : 'who:out'); $add('on:' . (preg_match('/ipad|tablet/i', $ua) ? 'tablet' : (preg_match('/mobile|iphone|android/i', $ua) ? 'phone' : 'computer')));
+      if (!($s = one('SELECT v FROM salt WHERE day=?', $day))) { q('DELETE FROM salt'); q('DELETE FROM visitors WHERE day<>?', $day); q('INSERT INTO salt VALUES(?,?)', $day, bin2hex(random_bytes(32))); $s = one('SELECT v FROM salt WHERE day=?', $day); }
+      $v = substr(hash_hmac('sha256', ip() . '|' . $ua, $s->v), 0, 24); if (q('INSERT OR IGNORE INTO visitors VALUES(?,?)', $day, $v)->rowCount()) $add('people');
+      $f = is_string($in->from ?? null) ? strtolower($in->from) : ''; $f = preg_replace('/^(www|m|l|lm)\./', '', $f); if ($f !== '' && (strlen($f) > 60 || !preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/', $f))) $f = 'other'; if ($f !== '' && !one('SELECT 1 FROM stats WHERE day=? AND k=?', $day, "from:$f") && (int) q("SELECT COUNT(*) FROM stats WHERE day=? AND k LIKE 'from:%'", $day)->fetchColumn() >= 40) $f = 'other'; $add('from:' . ($f === '' ? 'direct' : $f));
+    }
+    $did = is_array($in->did ?? null) ? array_slice(array_unique(array_filter($in->did, 'is_string')), 0, 12) : []; foreach ($did as $k) if (in_array($k, ['game:o', 'game:c', 'game:s', 'game:n', 'do:ops', 'do:hench', 'do:roll', 'do:store', 'do:fight', 'do:list', 'do:dossier'], true)) $add($k); return ['ok' => true];
+  },
+
   /* for the site owner only */
+  'usage' => function ($in) { boss(); $from = (new DateTimeImmutable('now', new DateTimeZone('America/Los_Angeles')))->modify('-89 days')->format('Y-m-d'); $n = []; foreach (q('SELECT day, k, n FROM stats WHERE day>=? ORDER BY day', $from)->fetchAll() as $r) $n[$r->day][$r->k] = (int) $r->n;
+    $new = []; foreach (q('SELECT made FROM users WHERE id<>1 AND made>?', time() - 91 * 86400)->fetchAll(PDO::FETCH_COLUMN) as $t) { $d = today((int) $t); $new[$d] = ($new[$d] ?? 0) + 1; } return ['today' => today(), 'since' => one('SELECT MIN(day) AS d FROM stats')->d, 'days' => (object) $n, 'new' => (object) $new, 'accounts' => (int) q('SELECT COUNT(*) FROM users WHERE id<>1')->fetchColumn()]; },
   'accounts' => function ($in) { boss(); $n = fn($s) => (int) q('SELECT COUNT(*) FROM users WHERE last>?', time() - $s)->fetchColumn(); return ['all' => (int) q('SELECT COUNT(*) FROM users')->fetchColumn(), 'week' => $n(7 * 86400), 'day' => $n(86400), 'list' => q("SELECT u.id, u.name, u.email, u.made, u.last, u.banned, u.why, (SELECT COUNT(*) FROM docs d WHERE d.owner=u.id AND d.kind='agent') AS agents FROM users u ORDER BY u.banned DESC, u.last DESC LIMIT 500")->fetchAll()]; },
   'suspend' => function ($in) { $u = boss(); $x = one('SELECT * FROM users WHERE id=?', (int) ($in->id ?? 0)); if (!$x || (int) $x->id === (int) $u->id) stop('That account cannot be suspended.'); ban($x, 'Suspended by the site owner.'); return ['ok' => true]; },
   'restore' => function ($in) { boss(); $x = one('SELECT * FROM users WHERE id=?', (int) ($in->id ?? 0)); if (!$x) stop('That account is gone.', 404); q("UPDATE users SET banned=0, why='' WHERE id=?", $x->id); q('DELETE FROM shut WHERE ip=?', $x->ip); return ['ok' => true]; },
