@@ -123,5 +123,5 @@
   }, true);
   $('pdfgo').addEventListener('click', () => gather().catch(e => { console.error(e); busy = false; say('Those pages could not be added.'); shutPdf(); })); $('pdfno').addEventListener('click', () => $('pdfd').close()); $('pdfd').addEventListener('close', () => { if (!busy && $('pdfgrid').innerHTML && !$('pdfd').open) setTimeout(() => { if (!busy) shutPdf(); }); });
   $('mapd').addEventListener('close', () => { V = null; D = null; hold = false; down.clear(); $('mapsay').textContent = ''; });
-  window.MAPS = { draw, cards, after, any: () => A.allMissions().some(m => !m.guest && list(m).length), _: { minus } };
+  window.MAPS = { store, canvas, open, draw, cards, after, any: () => A.allMissions().some(m => !m.guest && list(m).length), _: { minus } };
 })();

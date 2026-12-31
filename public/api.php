@@ -187,8 +187,8 @@ function brief(int $gm, string $mid, $row): array {
     $a = dec($r->body); if ((int) $r->owner === $gm && ($a->mission ?? '') !== $mid || ($a->player ?? true) === false) continue; $team[] = ['name' => $t($a->name ?? '', 80) ?: ($t($a->code ?? '', 80) ?: 'Unnamed agent'), 'who' => (int) $r->owner === $gm ? $t($a->owner ?? '', 60) : $r->who]; }
   usort($team, fn($p, $q) => strcasecmp($p['name'], $q['name'])); $who = one('SELECT name FROM users WHERE id=?', $gm);
   return ['id' => "x{$gm}_{$mid}", 'kind' => 'mission', 'guest' => true, 'admin' => '', 'by' => $who->name, 'name' => $t($x->name ?? '', 80), 'rules' => in_array($x->rules ?? '', ['o', 's', 'n'], true) ? $x->rules : '', 'status' => $t($x->status ?? '', 10), 'when' => $t($x->when ?? '', 80), 'place' => $t($x->place ?? '', 100),
-    'notes' => ($x->notesOpen ?? false) === true ? $t($x->notes ?? '') : '', 'goals' => array_map(fn($g) => ['id' => $t($g->id, 64), 'text' => $t($g->text ?? '', 400), 'done' => ($g->done ?? false) === true, 'open' => true], $open($x->goals ?? [])),
-    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? ''), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x)];
+    'notes' => ($x->notesOpen ?? false) === true ? $t($x->notes ?? '', 12000) : '', 'goals' => array_map(fn($g) => ['id' => $t($g->id, 64), 'text' => $t($g->text ?? '', 400), 'done' => ($g->done ?? false) === true, 'open' => true], $open($x->goals ?? [])),
+    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? '', 12000), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x)];
 }
 
 /* ---- what the page can ask for ---- */
