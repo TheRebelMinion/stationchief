@@ -156,7 +156,7 @@
   document.addEventListener('click', e => { const b = e.target.closest?.('[data-ac]'); if (!b) return; e.stopImmediatePropagation(); const k = b.dataset.ac; if (CLICK[k]) Promise.resolve(CLICK[k](b)).catch(x => { if ($('acsay')) $('acsay').textContent = x.say || 'That did not work. Try again.'; }); else page(k === 'open' ? me ? 'you' : 'in' : k); }, true);
   document.addEventListener('submit', async e => { if (e.target.id !== 'acform') return; e.preventDefault(); const b = e.target.querySelector('[type=submit]'); if (b.disabled) return; b.disabled = true; $('acsay').textContent = ''; try { await SEND[on](); } catch (x) { console.error(x); if ($('acsay')) $('acsay').textContent = x.say || 'That did not work. Try again.'; } b.disabled = false; });
   $('acct').addEventListener('change', e => e.stopPropagation());
-  function face() { $('acbtn').textContent = me ? `Account: ${me.name}` : 'Sign in'; $('acjoin').hidden = !me; $('acnew').hidden = !!me; if (!me) $('guest').innerHTML = 'You are not signed in, so what you store is kept in this browser only. Sign in to keep it in an account and play missions with others.'; }
+  function face() { $('acbtn').textContent = me ? `Account: ${me.name}` : 'Sign in'; $('acnew').hidden = !!me; if (!me) $('guest').innerHTML = 'You are not signed in, so what you store is kept in this browser only. Sign in to keep it in an account and play missions with others.'; }
 
   /* ---- a mission, from each side ---- */
   let kick = 0, told = '';
@@ -179,7 +179,7 @@
       <section class="wide brend"><button data-cl="leave">${kick === -1 ? 'Leave for good?' : 'Leave this mission'}</button></section>`); MAPS.after();
   }
   function lobby() {
-    put('lobbyguest', me ? `${briefs.length ? '<h2>Missions you play in</h2><div class="mgrid">' + briefs.map(x => `<button class="mission st-${esc(x.status || 'plan')}" data-cl="enter|${x.id}"><span class="mname">${esc(x.name)}</span><span class="dim">Run by ${esc(x.by)}${x.place ? ', ' + esc(x.place) : ''}</span><span>${(n => n ? `${n} of your agents ${n === 1 ? 'is' : 'are'} on it.` : 'You have no agent on it yet.')(A.people().filter(z => !owner(z.id) && A.onMission(z) === x.id).length)}</span></button>`).join('') + '</div>' : ''}<div class="row"><button data-ac="join">Join a mission with a code</button></div>` : '');
+    put('lobbyguest', me ? `${briefs.length ? '<h2>Missions you play in</h2><div class="mgrid">' + briefs.map(x => `<button class="mission st-${esc(x.status || 'plan')}" data-cl="enter|${x.id}"><span class="mname">${esc(x.name)}</span><span class="dim">Run by ${esc(x.by)}${x.place ? ', ' + esc(x.place) : ''}</span><span>${(n => n ? `${n} of your agents ${n === 1 ? 'is' : 'are'} on it.` : 'You have no agent on it yet.')(A.people().filter(z => !owner(z.id) && A.onMission(z) === x.id).length)}</span></button>`).join('') + '</div>' : ''}` : '');
   }
   const pasted = async (t, ok) => { try { await navigator.clipboard.writeText(t); told = ok; } catch { told = t; } A.draw(); };
   const ACT = {

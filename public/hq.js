@@ -251,7 +251,7 @@
   const RANK = { go: 0, plan: 1, hold: 2, done: 3, fail: 4 }, RULES_NAME = { o: 'Original rules', s: 'Top Secret/S.I.', n: 'New World Order' }, some = (n, w) => `${n} ${n === 1 ? w : w + 's'}`;
   function lobby() {
     window.CLOUD?.lobby(); const all = A.allMissions().filter(z => !z.guest), sort = x => RANK[x.status || 'plan'] ?? 1, now = all.filter(x => !OPLOG.over(x)).sort((p, q) => sort(p) - sort(q) || p.name.localeCompare(q.name, undefined, { numeric: true })), old = all.filter(OPLOG.over).sort((p, q) => String(q.ended || '').localeCompare(String(p.ended || '')));
-    put('lobbytop', `${all.length ? now.length ? '' : '<p>No missions are running.</p>' : '<p>You have no missions yet. Create one, choose its rules, then add agents and henchmen to it.</p>'}<div class="row">${btn('newmission', all.length ? 'New mission' : 'Create your first mission', 'main')}${window.IMPORT ? btn('pdfmission', 'Create a mission from a PDF') : ''}</div>`);
+    put('lobbytop', `${all.length ? now.length ? '' : '<p>No missions are running.</p>' : `<p>You have no missions yet. Create one, choose its rules, then add agents and henchmen to it.${window.CLOUD?.on() ? ' If someone invited you, choose Join a mission.' : ''}</p>`}<div class="row">${btn('newmission', all.length ? 'New mission' : 'Create your first mission', 'main')}${window.IMPORT ? btn('pdfmission', 'Create a mission from a PDF') : ''}${window.CLOUD?.on() ? '<button data-ac="join">Join a mission</button>' : ''}</div>`);
     put('lobbylist', now.map(card).join('')); $('lobbyold').hidden = !old.length; put('lobbydone', old.map(card).join(''));
   }
   function card(x) {

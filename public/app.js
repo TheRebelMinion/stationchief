@@ -124,7 +124,7 @@ function draw() {
   drawShot(t);
   $('pk-o-arm').textContent = `Choose from ${Object.values(R.ITEMS).filter(i => R.WEAPONS[i.name] && (!i.co || on())).length} weapons`;
   drawCompanion(t);
-  $('undo').disabled = !past.length; $('keep').hidden = !!saved[a.id]; $('del').hidden = !saved[a.id];
+  $('undo').disabled = !past.length; $('abname').textContent = a.name?.trim() || (a.code ? `Code name ${a.code}` : 'New agent'); $('abnote').textContent = saved[a.id] ? 'Changes are saved as you make them.' : 'Not stored yet. Store this agent to keep it.'; $('keep').hidden = !!saved[a.id]; $('del').hidden = !saved[a.id];
   drawTabs();
   if (nwMen()) NWUI.drawMen(); if (isSI() || siMen()) SIUI.drawMen(); if (isNW()) NWUI.draw(); else if (isSI()) SIUI.draw();
 }
@@ -173,13 +173,13 @@ function drawTabs() {
   if (!store) return;
   const t = theTab(), all = missionList(), here = x => t === 'all' || onMission(x) === t;
   const mc = reopen(t), people = Object.values(saved).filter(here).sort(byName(label)), lists = Object.values(squads).filter(here).sort(byName(s => s.name)), up = squadUp(), q = squad();
-  const top = (v, n) => `<button data-tab="${esc(v)}" aria-pressed="${t === v}">${esc(n)}</button>`;
-  put('mtabs', (all.length ? top('all', 'Everyone') + all.filter(m => !OPLOG.over(m) || m.id === t).map(m => top(m.id, m.name)).join('') + top('', 'No mission') : '') + '<button id="mnew">New mission</button>');
-  put('mbar', missions[t] ? `${missions[t].notes && !hqUp() ? `<p>${esc(missions[t].notes)}</p>` : ''}${hqUp() ? '' : `<button id="mhq">${missions[t].guest ? 'Open mission briefing' : 'Open Ops Center'}</button>`}${missions[t].guest ? '' : `<button id="medit">${OPLOG.over(missions[t]) ? 'Edit or delete this record' : 'Edit mission and roster'}</button>`}` : '');
+  const now = all.filter(m => !OPLOG.over(m) || m.id === t), top = (v, n) => `<option value="${esc(v)}"${t === v ? ' selected' : ''}>${esc(n)}</option>`, pickOne = now.map(m => top(m.id, m.name)).join('');
+  put('mtabs', hqUp() ? `<button id="toall">\u2039 All missions</button>${now.length > 1 ? `<label for="mshow">Mission</label><select id="mshow">${pickOne}</select>` : ''}` : `${all.length ? `<label for="mshow">Show</label><select id="mshow">${top('all', up ? 'All henchmen' : 'Everyone')}${pickOne ? `<optgroup label="On a mission">${pickOne}</optgroup>` : ''}${top('', 'Not on a mission')}</select>` : ''}<button id="mnew">New mission</button>`);
+  put('mbar', !missions[t] ? '' : hqUp() ? missions[t].guest || !OPLOG.over(missions[t]) ? '' : '<button id="medit">Edit or delete this record</button>' : `<button id="mhq">${missions[t].guest ? 'Open briefing: ' : 'Open mission: '}${esc(missions[t].name)}</button>`);
   const few = l => { if (l.length <= 8) return l.map(person); const i = l.findIndex(s => s.id === a.id), k = i > 6 ? [...l.slice(0, 6), l[i]] : l.slice(0, 7); return [...k.map(person), `<button data-tolist="1">All ${l.length}\u2026</button>`]; };
   const group = (n, l) => l.length ? `<span class="gl">${n}</span>` + l.join('') : '', person = s => `<button data-id="${esc(s.id)}" aria-pressed="${!up && !hqUp() && s.id === a.id}">${esc(label(s))}</button>`;
-  put('files', group('Agents', few(people.filter(s => s.player !== false))) + group('NPCs', few(people.filter(s => s.player === false))) + group('Henchmen', lists.map(s => `<button data-squad="${esc(s.id)}" aria-pressed="${up && q === s}">${esc(s.name)} (${s.men.length})</button>`))
-    || (missions[t] ? '<p>Nobody is on this mission yet. Choose Edit mission and roster to add people.</p>' : t === '' ? '<p>Everyone is on a mission.</p>' : '<p>No agents stored yet. Roll one you like, then store it.</p>'));
+  put('files', (up ? '' : group('Agents', few(people.filter(s => s.player !== false))) + group('NPCs', few(people.filter(s => s.player === false)))) + (!up ? '' : group('Lists', lists.map(s => `<button data-squad="${esc(s.id)}" aria-pressed="${up && q === s}">${esc(s.name)} (${s.men.length})</button>`)))
+    || (missions[t] ? `<p>${up ? 'No henchmen' : 'No stored agents'} on this mission yet.</p>` : up ? `<p>${t === '' ? 'Every list is on a mission.' : 'No henchmen stored yet. Create a list below.'}</p>` : t === '' && Object.keys(saved).length ? '<p>Everyone is on a mission.</p>' : '<p>No agents stored yet. Roll one you like, then store it.</p>'));
   if (rosterUp()) ROSTER.draw();
   if (hqUp()) { if (lobbyUp()) HQ.lobby(); else if (missions[t]) HQ.draw(); else opsHome(true); }
 }
@@ -210,10 +210,10 @@ function saveMission() {
   for (const x of [...Object.values(saved), ...Object.values(squads)]) if (x.mission === id && !fits(x, m)) dropFrom(x);
   keepSquad(m);
   for (const box of $('mdbody').querySelectorAll('[data-who]')) { const x = saved[box.dataset.who] || squads[box.dataset.who]; if (!x) continue; if (box.checked) assign(x, id); else if (onMission(x) === id) assign(x, ''); }
-  $('mdlg').close(); setTab(id); if (lobbyUp()) hqOpen(); draw();
+  $('mdlg').close(); setTab(id); if (!editing || lobbyUp()) hqOpen(); draw();
 }
 const hqUp = () => document.documentElement.classList.contains('hq');
-function dress() { $('toops').textContent = hqUp() && !lobbyUp() ? 'All missions' : 'Ops Center'; if (lobbyUp() || rosterUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ''; $('edition').textContent = ''; return; } if (hqUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ({ o: 'Top Secret Original Edition', s: 'Top Secret/S.I.', n: 'Top Secret: New World Order' })[rulesOf(missions[theTab()])] || 'Not chosen yet'; $('edition').textContent = ''; return; } const nw = squadUp() ? nwMen() : isNW(), si = squadUp() ? siMen() : isSI(), c = squadUp() ? coMen() : on(); $('edname').textContent = nw ? 'Top Secret: New World Order' : si ? 'Top Secret/S.I.' : 'Top Secret Original Edition'; document.documentElement.classList.toggle('si', si); document.documentElement.classList.toggle('nwo', nw); $('edition').textContent = c && !si && !nw ? ' + Companion' : ''; document.documentElement.classList.toggle('companion', c); }
+function dress() { const at = hqUp() ? 'toops' : squadUp() ? 'tohench' : 'toagent'; for (const k of ['toagent', 'tohench', 'toops']) k === at ? $(k).setAttribute('aria-current', 'page') : $(k).removeAttribute('aria-current'); if (lobbyUp() || rosterUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ''; $('edition').textContent = ''; return; } if (hqUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ({ o: 'Top Secret Original Edition', s: 'Top Secret/S.I.', n: 'Top Secret: New World Order' })[rulesOf(missions[theTab()])] || 'Not chosen yet'; $('edition').textContent = ''; return; } const nw = squadUp() ? nwMen() : isNW(), si = squadUp() ? siMen() : isSI(), c = squadUp() ? coMen() : on(); $('edname').textContent = nw ? 'Top Secret: New World Order' : si ? 'Top Secret/S.I.' : 'Top Secret Original Edition'; document.documentElement.classList.toggle('si', si); document.documentElement.classList.toggle('nwo', nw); $('edition').textContent = c && !si && !nw ? ' + Companion' : ''; document.documentElement.classList.toggle('companion', c); }
 function drawSquad() {
   if (nwMen()) put('sform', NWUI.form(squad()) + rulesFor()); else if (siMen()) put('sform', SIUI.form() + rulesFor()); else drawForm();
   drawList();
@@ -353,9 +353,9 @@ function screen(hench, stay) {
   hqLeave(); document.documentElement.classList.remove('agents');
   document.documentElement.classList.toggle('squad', hench);
   if (hench) $('hench').after($('calc')); else { $('notes').closest('section').before($('calc')); if (H.npc) { aimMan(''); draw(); } }
-  SIUI.home(hench); dress(); drawTabs(); if (nwMen() || isNW() || siMen() || isSI()) draw(); if (stay) return; window.scrollTo(0, 0); $(hench ? 'hhead' : 'tohench').focus({ preventScroll: true });
+  SIUI.home(hench); dress(); drawTabs(); if (nwMen() || isNW() || siMen() || isSI()) draw(); if (stay) return; window.scrollTo(0, 0); $(hench ? 'hhead' : 'toagent').focus({ preventScroll: true });
 }
-$('tohench').addEventListener('click', () => screen(true)); $('toops').addEventListener('click', () => opsHome()); $('toagents').addEventListener('click', agentsOpen); $('toagent').addEventListener('click', () => screen(false));
+$('tohench').addEventListener('click', () => screen(true)); $('toops').addEventListener('click', () => opsHome()); $('toagents').addEventListener('click', agentsOpen); for (const k of ['toagent', 'tosheet']) $(k).addEventListener('click', () => screen(false));
 const say = s => { $('status').textContent = s; };
 const local = { all() { try { return JSON.parse(localStorage.getItem('agents')) || {}; } catch { return {}; } }, write(m) { localStorage.setItem('agents', JSON.stringify(m)); } };
 const localStore = { where: 'this browser', async set(x) { const m = local.all(); m[x.id] = x; local.write(m); if (early) { for (const k of kept) if (k.id === x.id) kept.delete(k); kept.add(x); } }, async del(id) { const m = local.all(); delete m[id]; local.write(m); } };
@@ -463,6 +463,7 @@ const TEXT = ['alias', 'owner', 'race', 'residence', 'cover', 'name', 'code', 'o
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && ['ma', 'mw'].includes(e.target.id)) acts.maddm(); else if (e.key === 'Enter' && e.target.id === 'mv-to') acts.mvgo(); });
 document.addEventListener('input', e => { if (e.target.id === 'q') shop(); });
 document.addEventListener('change', e => {
+  if (e.target.id === 'mshow') { setTab(e.target.value); delete was.mtabs; draw(); $('mshow')?.focus(); return; }
   const { id, value } = e.target, [p, k] = id.split('-');
   if (id === 'cat') { $('q').value = ''; return shop(); }
   if (p === 'ck') { K[k] = k === 'weeks' ? int(value, 1, 19, K.weeks) : value; if (k === 'name') K.spec = ''; delete was.cform; setTimeout(() => { const f = document.activeElement?.id; draw(); if (f) $(f)?.focus(); }); return; }
@@ -544,7 +545,7 @@ document.addEventListener('click', e => {
   if (b.dataset.tolist) return agentsOpen();
   if (b.dataset.id) { open(saved[b.dataset.id]); if (squadUp() || hqUp()) screen(false, true); return; }
   if (b.dataset.squad) { openList = b.dataset.squad; Q.game = gameOf(squad()); H.npc = null; delete was.hform; delete was.slists; draw(); screen(true, true); return; }
-  if (b.dataset.tab !== undefined) { setTab(b.dataset.tab); if (hqUp() && !missions[theTab()]) opsHome(); draw(); return; }
+  if (b.id === 'toall') return opsHome();
   if (b.dataset.add) { const i = R.ITEMS[b.dataset.add]; return add({ name: i.name, q: 1, c: i.cat === 'Vehicles' ? 0 : 1, paid: i.cost }); }
   if (acts[b.id]) return acts[b.id]();
   const [p, k] = b.id.split('-'), tell = s => { $('use-' + k).parentElement.nextElementSibling.textContent = s; delete was.arms; };   // shown under that weapon until the next change
