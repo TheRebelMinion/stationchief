@@ -275,7 +275,7 @@ $do = [
       $v = substr(hash_hmac('sha256', ip() . '|' . $ua, $s->v), 0, 24); if (q('INSERT OR IGNORE INTO visitors VALUES(?,?)', $day, $v)->rowCount()) $add('people');
       $f = is_string($in->from ?? null) ? strtolower($in->from) : ''; $f = preg_replace('/^(www|m|l|lm)\./', '', $f); if ($f !== '' && (strlen($f) > 60 || !preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/', $f))) $f = 'other'; if ($f !== '' && !one('SELECT 1 FROM stats WHERE day=? AND k=?', $day, "from:$f") && (int) q("SELECT COUNT(*) FROM stats WHERE day=? AND k LIKE 'from:%'", $day)->fetchColumn() >= 40) $f = 'other'; $add('from:' . ($f === '' ? 'direct' : $f));
     }
-    $did = is_array($in->did ?? null) ? array_slice(array_unique(array_filter($in->did, 'is_string')), 0, 12) : []; foreach ($did as $k) if (in_array($k, ['game:o', 'game:c', 'game:s', 'game:n', 'do:ops', 'do:hench', 'do:vill', 'do:roll', 'do:store', 'do:fight', 'do:list', 'do:dossier'], true)) $add($k); return ['ok' => true];
+    $did = is_array($in->did ?? null) ? array_slice(array_unique(array_filter($in->did, 'is_string')), 0, 12) : []; foreach ($did as $k) if (in_array($k, ['game:o', 'game:c', 'game:s', 'game:n', 'do:ops', 'do:hench', 'do:vill', 'do:help', 'do:sample', 'do:roll', 'do:store', 'do:fight', 'do:list', 'do:dossier'], true)) $add($k); return ['ok' => true];
   },
 
   /* for the site owner only */

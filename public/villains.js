@@ -218,5 +218,5 @@
   document.addEventListener('input', e => { if (e.target.id !== 'vf-find') return; e.stopImmediatePropagation(); L.find = e.target.value; cards(); }, true);
   document.addEventListener('change', async e => { const i = e.target.id; if (!/^(vf-|vfile)/.test(i)) return; e.stopImmediatePropagation(); if (i === 'vf-rules') { L.rules = e.target.value; A.draw(); $('vf-rules')?.focus(); } if (i === 'vfile') { const f = e.target.files[0], id = L.id; e.target.value = ''; if (!f) return; const tell = s => { L.say = s; const b = $('vsay'); if (b && L.id === id) b.textContent = s; }, url = await A.photoFrom(f, tell), v = lib(id); if (!url || !v) return; v.photo = url; L.say = ''; A.keep(v); A.draw(); } }, true);
   const API2 = window.VILLAINS = { draw, home: () => { L.id = ''; }, open: i => { L.id = i; A.villScreen(); A.draw(); } };
-  Object.assign(API, { open, find, about, words, home, face, save, spare, pick, left });
+  Object.assign(API, { newLib, addTo, store, open, find, about, words, home, face, save, spare, pick, left });
 })();
