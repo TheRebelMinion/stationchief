@@ -2,7 +2,7 @@
 (() => {
   const $ = i => document.getElementById(i), KEY = 'folded'; let shut = new Set(); try { shut = new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify([...shut])); } catch {} }, parts = [];
-  for (const [box, rule] of [['main .sheet:not(#id):not(#hench):not(#roster)', 'o'], ['.sibox:not(#simcalc)>.sheet', 's'], ['.nwbox:not(#nwcalc)>.sheet', 'n']]) for (const sec of document.querySelectorAll(box)) {
+  for (const [box, rule] of [['main .sheet:not(#id):not(#hench):not(#roster):not(#vill)', 'o'], ['.sibox:not(#simcalc)>.sheet', 's'], ['.nwbox:not(#nwcalc)>.sheet', 'n']]) for (const sec of document.querySelectorAll(box)) {
     if (rule === 'o' && sec.closest('.sibox,.nwbox,#hq,#lobby')) continue; const h = sec.querySelector('h2'); if (!h) continue; const name = h.textContent.trim(), top = h.parentElement === sec ? h : h.parentElement, b = document.createElement('button'); b.className = 'fold'; b.type = 'button'; b.setAttribute('aria-label', name); h.prepend(b); h.classList.add('foldh'); top.classList.add('foldt'); const p = { sec, b, h, rule: sec.classList.contains('both') ? 'b' : rule, key: `${rule}:${name}` }; parts.push(p); paint(p);
   }
   function paint(p) { const off = shut.has(p.key); p.sec.classList.toggle('shut', off); p.b.setAttribute('aria-expanded', String(!off)); p.h.title = off ? 'Show this section' : 'Fold this section'; }

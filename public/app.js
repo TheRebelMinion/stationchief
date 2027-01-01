@@ -15,7 +15,7 @@ const langScore = l => l.score ?? R.languageScore(l.roll, native());
 const baseKn = () => R.traits(a.rolls, a.player).kn;            // areas of knowledge are set from the starting score
 const C = R.CO, on = () => C.on(a), live = x => !!x.custom || !R.ITEMS[x.name]?.co || on();     // Companion rules apply only to agents that use them
 const icon = n => R.WEAPONS[n] ? ICONS.svg(n, R.WEAPONS[n].cat) : '';
-let squads = {}, openList = ''; const dirty = new Set();               // the Admin's NPC lists
+let squads = {}, villains = {}, openList = ''; const dirty = new Set();               // the Admin's NPC lists
 let Q = { rows: [{ type: 'guard', count: 5, lv: 0, weapon: 'random' }], name: '', fit: 'y', co: null };
 const ruled = () => Q.game ?? (isNW() ? 'n' : isSI() ? 's' : 'o'), nwMen = () => ruled() === 'n', siMen = () => ruled() === 's', gameOf = s => s?.game || 'o', TYPE = k => R.NPC[k] || NWO.MEN[k] || SI.MEN[k], coMen = () => ruled() === 'o' && (Q.co ?? on()), squadUp = () => document.documentElement.classList.contains('squad');      // henchmen follow the agent's rules until the Admin chooses
 /* Missions: the top row of tabs. Every agent, NPC and henchmen list can be on one mission, or none. */
@@ -33,7 +33,8 @@ const missionList = () => Object.values(missions).sort(byName(m => m.name)), mis
 const missionField = () => { if (!Object.keys(missions).length) return ''; const old = !onMission(a) && missions[a.mission]; return sel('mission', old ? `Mission (${esc(old.name)} uses other rules)` : 'Mission', onMission(a), missionPick(a)); };
 const isNW = () => !!a.nwo?.on, isSI = () => !!a.si?.on && !isNW(), rulesPick = () => sel('rules', 'Rules', isNW() ? 'n' : isSI() ? 's' : on() ? 'c' : 'o', [['o', 'Original rules'], ['c', 'Original + Companion'], ['s', 'Top Secret/S.I.'], ['n', 'New World Order']]);
 const toSI = () => SI.convert({ ...a, xp: xpNow(), areas: a.areas.map(x => ({ area: x.area, score: areaScore(x) + bonusTo(x.area) })), langs: a.langs.map(l => ({ name: l.name, score: langScore(l) })) }, on() ? C.traits(a) : R.traits(a.rolls, a.player, a.imp, a.lost));
-const squad = () => squads[openList] || Object.values(squads).find(s => gameOf(s) === ruled()) || Object.values(squads)[0] || null;
+const plainLists = () => Object.values(squads).filter(s => !s.cast || s.id === openList || !onMission(s));      // named characters live on their mission's page, not among the henchmen
+const squad = () => squads[openList] || plainLists().find(s => gameOf(s) === ruled()) || plainLists()[0] || null;
 const shooterMan = () => H.npc && !squad()?.game && squad()?.men.find(m => m.id === H.npc && m.weapon) || null;
 const armed = () => a.gear.filter(x => !x.custom && R.WEAPONS[x.name] && live(x));
 const xpNow = () => on() ? C.total(a) : a.xp, ageNow = () => on() ? C.age(a) : a.years ?? R.age(a.age), bureauKey = () => on() ? a.co.bureau : a.bureau;
@@ -185,11 +186,11 @@ const chance = v => v === null ? 'No' : v + '%', plural = (n, w) => n === 1 ? w 
 const makeup = men => { const c = {}; for (const t of [...Object.keys(R.NPC), ...Object.keys(NWO.MEN), ...Object.keys(SI.MEN)]) { const n = men.filter(m => m.type === t).length; if (n) c[t] = n; } return Object.entries(c).map(([k, n]) => `${n} ${plural(n, TYPE(k).name.toLowerCase())}`).join(', '); };
 const knows = m => (m.knows || []).map(([n, v]) => (n.startsWith('Engineering, ') ? n.slice(13).split('/')[0] + ' Engineering' : areaName(n)) + ' ' + v).join(', ');
 const grouped = (id, title, v, groups) => `<div><label for="${id}">${title}</label><select id="${id}">${groups}</select></div>`, option = (v, n, now) => `<option value="${esc(v)}"${v === now ? ' selected' : ''}>${esc(n)}</option>`;
-const reopen = t => { const z = hqAgain; hqAgain = ''; if (z && !squadUp() && !rosterUp()) z !== 'home' && missions[t] ? hqOpen(true) : opsHome(true); };      // after a reload, back to where the Admin was
+const reopen = t => { const z = hqAgain; hqAgain = ''; if (z && !squadUp() && !rosterUp() && !villUp()) z === 'villains' ? villScreen(true) : z !== 'home' && missions[t] ? hqOpen(true) : opsHome(true); };      // after a reload, back to where the Admin was
 function drawTabs() {
   if (!store) return;
   const t = theTab(), all = missionList(), here = x => t === 'all' || onMission(x) === t;
-  const mc = reopen(t), people = Object.values(saved).filter(here).sort(byName(label)), lists = Object.values(squads).filter(here).sort(byName(s => s.name)), up = squadUp(), q = squad();
+  const mc = reopen(t), people = Object.values(saved).filter(here).sort(byName(label)), lists = plainLists().filter(here).sort(byName(s => s.name)), up = squadUp(), q = squad();
   const now = all.filter(m => !OPLOG.over(m) || m.id === t), top = (v, n) => `<option value="${esc(v)}"${t === v ? ' selected' : ''}>${esc(n)}</option>`, pickOne = now.map(m => top(m.id, m.name)).join('');
   put('mtabs', hqUp() ? `<button id="toall">\u2039 All missions</button>${now.length > 1 ? `<label for="mshow">Mission</label><select id="mshow">${pickOne}</select>` : ''}` : `${all.length ? `<label for="mshow">Show</label><select id="mshow">${top('all', up ? 'All henchmen' : 'Everyone')}${pickOne ? `<optgroup label="On a mission">${pickOne}</optgroup>` : ''}${top('', 'Not on a mission')}</select>` : ''}<button id="mnew">New mission</button>`);
   put('mbar', !missions[t] ? '' : hqUp() ? missions[t].guest || !OPLOG.over(missions[t]) ? '' : '<button id="medit">Edit or delete this record</button>' : `<button id="mhq">${missions[t].guest ? 'Open briefing: ' : 'Open mission: '}${esc(missions[t].name)}</button>`);
@@ -197,7 +198,7 @@ function drawTabs() {
   const group = (n, l) => l.length ? `<span class="gl">${n}</span>` + l.join('') : '', person = s => `<button data-id="${esc(s.id)}" aria-pressed="${!up && !hqUp() && s.id === a.id}">${esc(label(s))}</button>`;
   put('files', (up ? '' : group('Agents', few(people.filter(s => s.player !== false))) + group('NPCs', few(people.filter(s => s.player === false)))) + (!up ? '' : group('Lists', lists.map(s => `<button data-squad="${esc(s.id)}" aria-pressed="${up && q === s}">${esc(s.name)} (${s.men.length})</button>`)))
     || (missions[t] ? `<p>${up ? 'No henchmen' : 'No stored agents'} on this mission yet.</p>` : up ? `<p>${t === '' ? 'Every list is on a mission.' : 'No henchmen stored yet. Create a list below.'}</p>` : t === '' && Object.keys(saved).length ? '<p>Everyone is on a mission.</p>' : '<p>No agents stored yet. Roll one you like, then store it.</p>'));
-  if (rosterUp()) ROSTER.draw();
+  if (rosterUp()) ROSTER.draw(); if (villUp()) VILLAINS.draw();
   if (hqUp()) { if (lobbyUp()) HQ.lobby(); else if (missions[t]) HQ.draw(); else opsHome(true); }
 }
 function dropFrom(x) { if (x.men) { x.mission = ''; keepSquad(x); } else if (x.id === a.id) edit(() => { a.mission = ''; }); else { const y = clone(x); y.mission = ''; storeAgent(y); } }
@@ -214,7 +215,7 @@ function missionForm(id, redo) {
   editing = id; const m = at || { name: '', notes: '' }, rules = $('mdlg').open && $('md-rules') && redo ? $('md-rules').value : rulesOf(m), kept = redo && $('md-name') ? { name: $('md-name').value, notes: $('md-notes').value } : m, ticked = redo ? new Set([...$('mdbody').querySelectorAll('[data-who]:checked')].map(b => b.dataset.who)) : null, ok = x => ruleOf(x) === rules, people = Object.values(saved).filter(ok).sort(byName(label));
   const line = x => { const at = onMission(x); return `<label class="chk"><input type="checkbox" data-who="${esc(x.id)}" ${ticked?.has(x.id) || (id && x.mission === id) ? 'checked' : ''}><span>${esc(x.men ? `${x.name} (${x.men.length})` : label(x))}${at && at !== id ? ` <span class="dim">now on ${esc(missions[at].name)}</span>` : ''}</span></label>`; };
   const part = (n, l) => l.length ? `<h3>${n}</h3><div class="who">${l.map(line).join('')}</div>` : '';
-  const roster = part('Agents', people.filter(x => x.player !== false)) + part('NPCs', people.filter(x => x.player === false)) + part('Henchmen', Object.values(squads).filter(ok).sort(byName(s => s.name)));
+  const roster = part('Agents', people.filter(x => x.player !== false)) + part('NPCs', people.filter(x => x.player === false)) + part('Henchmen', plainLists().filter(s => !s.cast && ok(s)).sort(byName(s => s.name)));
   $('mdbody').innerHTML = `<h2>${id ? 'Edit mission' : 'New mission'}</h2>${!id && window.IMPORT ? '<p class="row" style="margin:0 0 14px"><button id="mdpdf">Create from a PDF</button><span class="dim">or fill it in yourself:</span></p>' : ''}` + inp('md-name', 'Mission name', kept.name, 'maxlength="60" autocomplete="off"') + `<div><label for="md-notes">Briefing notes</label><textarea id="md-notes" maxlength="12000" style="height:110px">${esc(kept.notes)}</textarea></div>` + sel('md-rules', 'Rule set', rules, rules ? RULESETS : [['', 'Choose a rule set'], ...RULESETS]) + `<p class="dim">${!rules ? 'Choose the rules first, then you can add agents and henchmen who use them.' : begun && rules !== rulesOf(at) ? '<span class="warn">Saving this takes everyone using the old rules off the mission.</span>' : 'Everyone on a mission uses the same rules.'}</p>`
     + (OPLOG.over(at) ? '<p class="dim">This mission is concluded, so its roster is closed. Reopen it in the Ops Center to change who is on it.</p>' : !rules ? '' : roster ? `<p class="dim">Tick everyone on this mission. Only people using these rules are listed, and ticking someone moves them from any other mission.</p>${roster}` : '<p class="dim">No stored agents or henchmen use these rules yet. You can add them later.</p>')
     + `<p id="mdsay" class="warn" role="alert"></p><div class="row"><button class="main" id="mdsave">Save mission</button><button id="mdcancel">Cancel</button>${id ? '<button id="mddel">Delete mission</button>' : ''}</div>`;
@@ -230,7 +231,7 @@ function saveMission() {
   $('mdlg').close(); setTab(id); if (!editing || lobbyUp()) hqOpen(); draw();
 }
 const hqUp = () => document.documentElement.classList.contains('hq');
-function dress() { const at = hqUp() ? 'toops' : squadUp() ? 'tohench' : 'toagent'; for (const k of ['toagent', 'tohench', 'toops']) k === at ? $(k).setAttribute('aria-current', 'page') : $(k).removeAttribute('aria-current'); if (lobbyUp() || rosterUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ''; $('edition').textContent = ''; return; } if (hqUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ({ o: 'Top Secret Original Edition', s: 'Top Secret/S.I.', n: 'Top Secret: New World Order' })[rulesOf(missions[theTab()])] || 'Not chosen yet'; $('edition').textContent = ''; return; } const nw = squadUp() ? nwMen() : isNW(), si = squadUp() ? siMen() : isSI(), c = squadUp() ? coMen() : on(); $('edname').textContent = nw ? 'Top Secret: New World Order' : si ? 'Top Secret/S.I.' : 'Top Secret Original Edition'; document.documentElement.classList.toggle('si', si); document.documentElement.classList.toggle('nwo', nw); $('edition').textContent = c && !si && !nw ? ' + Companion' : ''; document.documentElement.classList.toggle('companion', c); }
+function dress() { const at = hqUp() ? 'toops' : villUp() ? 'tovill' : squadUp() ? 'tohench' : 'toagent'; for (const k of ['toagent', 'tohench', 'tovill', 'toops']) k === at ? $(k).setAttribute('aria-current', 'page') : $(k).removeAttribute('aria-current'); if (lobbyUp() || rosterUp() || villUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ''; $('edition').textContent = ''; return; } if (hqUp()) { document.documentElement.classList.remove('si', 'nwo', 'companion'); $('edname').textContent = ({ o: 'Top Secret Original Edition', s: 'Top Secret/S.I.', n: 'Top Secret: New World Order' })[rulesOf(missions[theTab()])] || 'Not chosen yet'; $('edition').textContent = ''; return; } const nw = squadUp() ? nwMen() : isNW(), si = squadUp() ? siMen() : isSI(), c = squadUp() ? coMen() : on(); $('edname').textContent = nw ? 'Top Secret: New World Order' : si ? 'Top Secret/S.I.' : 'Top Secret Original Edition'; document.documentElement.classList.toggle('si', si); document.documentElement.classList.toggle('nwo', nw); $('edition').textContent = c && !si && !nw ? ' + Companion' : ''; document.documentElement.classList.toggle('companion', c); }
 function drawSquad() {
   if (nwMen()) put('sform', NWUI.form(squad()) + rulesFor()); else if (siMen()) put('sform', SIUI.form() + rulesFor()); else drawForm();
   drawList();
@@ -249,7 +250,7 @@ function drawForm() {
 }
 function drawList() {
   const q = squad();
-  const all = Object.values(squads).sort((x, y) => x.name.localeCompare(y.name));
+  const all = plainLists().sort((x, y) => x.name.localeCompare(y.name));
   put('slists', q ? sel('sqopen', 'Open list', q.id, all.map(s => [s.id, `${s.name} (${s.men.length})`])) + inp('sqname', 'List name', q.name, 'maxlength="60"') + (Object.keys(missions).length ? sel('sqmission', 'Mission', onMission(q), missionPick(q)) : '') + sel('sqby', 'Arrange by', ['added', 'place'].includes(q.by) ? q.by : 'type', [['type', 'Type'], ['place', 'Location'], ['added', 'Order added']]) + '<button id="sdoc">Printable list</button><button id="sdel">Delete list</button>' : '');
   put('spots', spots(q).map(z => `<option value="${esc(z)}">`).join(''));
   const cols = `<tr class="cols"><th class="name">Name<th>Life<th>Damage${R.PRIMARY.map(([, n]) => `<th>${n.replace('Physical s', 'S')}`).join('')}<th>Offense<th>Hand-to-hand<th>Knows best<th>Weapon<th>Point blank<th>Short<th>Medium<th>Long<th>Base speed<th>Rounds<th><th></tr>`;
@@ -257,15 +258,15 @@ function drawList() {
     return `<tr class="${s.left > 0 ? '' : 'down'}"><td class="name"><input id="mn-${i}" aria-label="Name" value="${esc(m.name)}"><span class="dim">${m.set ? esc(m.title || 'Named character') : `${R.NPC[m.type].name}, level ${m.lv}`}${m.armor ? '. ' + m.armor : ''}</span>${locBox(m, i)}<td><b>${Math.max(0, s.left)}</b>/${m.life}${s.left > 0 ? '' : ' <span class="warn">down</span>'}<td class="n"><input id="mh-${i}" aria-label="Damage to ${esc(m.name)}" inputmode="numeric" value="${m.hurt}">${R.PRIMARY.map(([k]) => `<td>${s.t[k]}`).join('')}<td><b>${s.t.offense}</b><td>${s.t.hth}<td class="know">${esc(knows(m)) || 'Nothing special'}${m.co ? `<div class="dim">${esc(C.about(m))}</div>` : ''}<td class="wpn">${m.weapon ? icon(m.weapon) + esc(m.weapon) + (m.ammo ? `<br><span class="dim">${m.ammo}</span>` : '') : 'Unarmed'}${s.hits ? s.hits.map(v => `<td><b>${chance(v)}</b>`).join('') + `<td>${s.speed}` : '<td><td><td><td><td>'}<td class="n">${hasAmmo ? `<input id="ml-${i}" aria-label="Rounds left for ${esc(m.name)}" inputmode="numeric" value="${m.left}">` : ''}<td>${m.weapon ? `<button id="ma-${i}">Shoot</button>` : ''}<td><button class="x" id="mx-${i}" aria-label="Remove ${esc(m.name)}">×</button></tr>`; }).join('')).join('')}</tbody></table>`));
 }
 let squadTimer = 0;
-function flushSquads() { clearTimeout(squadTimer); squadTimer = 0; if (!store) return; for (const id of dirty) { const s = squads[id] || missions[id] || logs[id]; if (s) { const x = clone(s); send(setDoc(x), store === localStore ? 'Saved in this browser only' : 'Saved'); } } dirty.clear(); }
+function flushSquads() { clearTimeout(squadTimer); squadTimer = 0; if (!store) return; for (const id of dirty) { const s = squads[id] || villains[id] || missions[id] || logs[id]; if (s) { const x = clone(s); send(setDoc(x), store === localStore ? 'Saved in this browser only' : 'Saved'); } } dirty.clear(); }
 function keepSquad(s) { if (!s) return; OPLOG.see(s); dirty.add(s.id); say('Saving…'); clearTimeout(squadTimer); squadTimer = setTimeout(flushSquads, 700); }
-const shelf = x => x.kind === 'log' ? logs : x.kind === 'mission' ? missions : x.rolls ? saved : squads;
+const shelf = x => x.kind === 'log' ? logs : x.kind === 'mission' ? missions : x.kind === 'villain' ? villains : x.rolls ? saved : squads;
 function sortStored(all) {                                 // agents and NPC lists share one private store
-  const got = {}, sq = {}, ms = {}, lg = {};
-  for (const v of all) if (v && v.kind === 'log' && Array.isArray(v.items)) lg[v.id] = clone(v); else if (v && v.kind === 'mission') ms[v.id] = clone(v); else if (v && v.rolls) got[v.id] = R.upgrade(clone(v)); else if (v && Array.isArray(v.men)) { sq[v.id] = clone(v); sq[v.id].men = sq[v.id].men.filter(m => TYPE(m.type)); }
+  const got = {}, sq = {}, ms = {}, lg = {}, vl = {};
+  for (const v of all) if (v && v.kind === 'log' && Array.isArray(v.items)) lg[v.id] = clone(v); else if (v && v.kind === 'mission') ms[v.id] = clone(v); else if (v && v.rolls) got[v.id] = R.upgrade(clone(v)); else if (v && v.kind === 'villain') { if (Array.isArray(v.men) && v.men[0] && TYPE(v.men[0].type)) vl[v.id] = clone(v); } else if (v && Array.isArray(v.men)) { sq[v.id] = clone(v); sq[v.id].men = sq[v.id].men.filter(m => TYPE(m.type)); }
   for (const id in held) if (saved[id]) got[id] = saved[id];
-  for (const id of new Set([...dirty, ...Object.keys(held)])) if (squads[id]) sq[id] = squads[id]; else if (missions[id]) ms[id] = missions[id]; else if (logs[id]) lg[id] = logs[id];
-  squads = sq; missions = ms; logs = lg; const old = [...Object.values(got), ...Object.values(sq), ...Object.values(ms)]; for (const x of old) if (busy || timer || dirty.has(x.id)) OPLOG.first(x); else OPLOG.know(x); return got;
+  for (const id of new Set([...dirty, ...Object.keys(held)])) if (squads[id]) sq[id] = squads[id]; else if (villains[id]) vl[id] = villains[id]; else if (missions[id]) ms[id] = missions[id]; else if (logs[id]) lg[id] = logs[id];
+  squads = sq; villains = vl; missions = ms; logs = lg; const old = [...Object.values(got), ...Object.values(sq), ...Object.values(ms)]; for (const x of old) if (busy || timer || dirty.has(x.id)) OPLOG.first(x); else OPLOG.know(x); return got;
 }
 function recruit(into) {
   const game = ruled(), ui = game === 'n' ? NWUI : game === 's' ? SIUI : null, rows = ui ? ui.rows() : Q.rows, n = rows.reduce((t, r) => t + r.count, 0), had = into ? into.men.length : 0;
@@ -350,29 +351,34 @@ function shop() {
 /* ---------- storing ---------- */
 /* Two screens: the agent, and henchmen. The shot calculator moves to whichever one is showing. */
 /* The Ops Center is a third screen, for whichever mission tab is open. */
+const villUp = () => document.documentElement.classList.contains('villains');
+function villScreen(stay) {                                // the villains and contacts kept for use in any mission
+  hqLeave(); if (H.npc) aimMan(''); SIUI.home(false); const root = document.documentElement; root.classList.remove('squad', 'agents'); root.classList.add('villains'); $('notes').closest('section').before($('calc')); try { localStorage.setItem('mission-hq', 'villains'); } catch {}
+  dress(); drawTabs(); if (stay) return; window.scrollTo(0, 0); $('vhead')?.focus({ preventScroll: true });
+}
 const rosterUp = () => document.documentElement.classList.contains('agents');
 function agentsOpen() {                                    // every stored agent in one list
-  hqLeave(); if (H.npc) aimMan(''); SIUI.home(false); const root = document.documentElement; root.classList.remove('squad'); root.classList.add('agents'); $('notes').closest('section').before($('calc'));
+  hqLeave(); if (H.npc) aimMan(''); SIUI.home(false); const root = document.documentElement; root.classList.remove('squad', 'villains'); root.classList.add('agents'); $('notes').closest('section').before($('calc'));
   dress(); drawTabs(); window.scrollTo(0, 0); $('rhead').focus({ preventScroll: true });
 }
 const lobbyUp = () => document.documentElement.classList.contains('lobby');
 function opsHome(stay) {                                   // the Ops Center's front page: every mission, to pick one
-  const root = document.documentElement; if (H.npc) aimMan(''); SIUI.home(false); root.classList.remove('squad', 'agents'); root.classList.add('hq', 'lobby'); $('notes').closest('section').before($('calc')); try { localStorage.setItem('mission-hq', 'home'); } catch {}
+  const root = document.documentElement; if (H.npc) aimMan(''); SIUI.home(false); root.classList.remove('squad', 'agents', 'villains'); root.classList.add('hq', 'lobby'); $('notes').closest('section').before($('calc')); try { localStorage.setItem('mission-hq', 'home'); } catch {}
   dress(); drawTabs(); if (stay) return; window.scrollTo(0, 0); $('lobbyhead').focus({ preventScroll: true });
 }
 function hqOpen(stay) {
-  if (!missions[theTab()]) return; const root = document.documentElement; if (H.npc) aimMan(''); SIUI.home(false); root.classList.remove('squad', 'lobby', 'agents'); root.classList.add('hq'); $('notes').closest('section').before($('calc')); try { localStorage.setItem('mission-hq', '1'); } catch {}
+  if (!missions[theTab()]) return; const root = document.documentElement; if (H.npc) aimMan(''); SIUI.home(false); root.classList.remove('squad', 'lobby', 'agents', 'villains'); root.classList.add('hq'); $('notes').closest('section').before($('calc')); try { localStorage.setItem('mission-hq', '1'); } catch {}
   dress(); drawTabs(); if (stay) return; window.scrollTo(0, 0); $('hqhead').focus({ preventScroll: true });
 }
 function hqLeave() { document.documentElement.classList.remove('hq', 'lobby'); try { localStorage.removeItem('mission-hq'); } catch {} }
 let hqAgain = ''; try { hqAgain = localStorage.getItem('mission-hq') || ''; } catch {}
 function screen(hench, stay) {
-  hqLeave(); document.documentElement.classList.remove('agents');
+  hqLeave(); document.documentElement.classList.remove('agents', 'villains');
   document.documentElement.classList.toggle('squad', hench);
   if (hench) $('hench').after($('calc')); else { $('notes').closest('section').before($('calc')); if (H.npc) { aimMan(''); draw(); } }
   SIUI.home(hench); dress(); drawTabs(); if (nwMen() || isNW() || siMen() || isSI()) draw(); if (stay) return; window.scrollTo(0, 0); $(hench ? 'hhead' : 'toagent').focus({ preventScroll: true });
 }
-$('tohench').addEventListener('click', () => screen(true)); $('toops').addEventListener('click', () => opsHome()); $('toagents').addEventListener('click', agentsOpen); for (const k of ['toagent', 'tosheet']) $(k).addEventListener('click', () => screen(false));
+$('tohench').addEventListener('click', () => screen(true)); $('toops').addEventListener('click', () => opsHome()); $('tovill').addEventListener('click', () => { VILLAINS.home(); villScreen(); }); $('toagents').addEventListener('click', agentsOpen); for (const k of ['toagent', 'tosheet']) $(k).addEventListener('click', () => screen(false));
 const say = s => { $('status').textContent = s; };
 const local = { all() { try { return JSON.parse(localStorage.getItem('agents')) || {}; } catch { return {}; } }, write(m) { localStorage.setItem('agents', JSON.stringify(m)); } };
 const localStore = { where: 'this browser', async set(x) { const m = local.all(); m[x.id] = x; local.write(m); if (early) { for (const k of kept) if (k.id === x.id) kept.delete(k); kept.add(x); } }, async del(id) { const m = local.all(); delete m[id]; local.write(m); } };
@@ -592,9 +598,8 @@ function crop(img, w, q) {
   x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = 'high'; x.drawImage(img, (w - iw) / 2, (h - ih) * .3, iw, ih);   // faces sit high, so keep more of the top
   return { canvas: c, url: () => c.toDataURL('image/jpeg', q), blob: () => new Promise(ok => c.toBlob(ok, 'image/jpeg', q)) };
 }
-$('file').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  const id = a.id, tmp = URL.createObjectURL(f); let img;
+async function photoFrom(f, say) {                          // opened, checked and shrunk; '' when it was refused, with the reason already said
+  const tmp = URL.createObjectURL(f); let img;
   say('Adding the photo…');
   try { img = await loadImg(tmp); } catch { say('That file could not be opened as a picture. Try a JPEG or PNG.'); return; } finally { URL.revokeObjectURL(tmp); }
   let bad; say('Checking the photo. The first one can take a little while…');
@@ -604,9 +609,13 @@ $('file').addEventListener('change', async e => {
   try {
     const assets = await Promise.race([window.claude?.use?.('assets'), new Promise(ok => setTimeout(ok, 6000, null))]);
     const photo = assets ? (await assets.upload(await crop(img, 510, .88).blob())).id : crop(img, 255, .8).url();
-    if (a.id !== id) { say('You opened another agent, so the photo was not added.'); return; }
-    edit(() => { a.photo = photo; }); say(saved[a.id] ? 'Saving…' : 'Photo added. Store this agent to keep it.');
+    return photo;
   } catch (err) { console.error(err); say('The photo could not be saved. Please try again.'); }
+}
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return; const id = a.id, photo = await photoFrom(f, say); if (!photo) return;
+  if (a.id !== id) { say('You opened another agent, so the photo was not added.'); return; }
+  edit(() => { a.photo = photo; }); say(saved[a.id] ? 'Saving…' : 'Photo added. Store this agent to keep it.');
 });
 
 /* ---------- printable dossier ---------- */
@@ -648,8 +657,8 @@ const facts = x => wearing(x, () => {
 const SITE = !!window.STATION_SITE;
 const siteSave = { save: async ({ filename, data }) => { const u = URL.createObjectURL(new Blob([data], { type: /json$/.test(filename) ? 'application/json' : 'text/html' })), l = document.createElement('a'); l.href = u; l.download = filename; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 30000); } };
 const saver = () => SITE ? Promise.resolve(siteSave) : Promise.race([window.claude?.use?.('downloads'), new Promise(ok => setTimeout(ok, 6000, null))]).catch(() => null);
-const kinds = l => { const n = f => l.filter(f).length, w = (c, s, p = s + 's') => c ? `${c} ${c === 1 ? s : p}` : ''; return [w(n(x => x.rolls), 'agent'), w(n(x => x.men), 'henchmen list'), w(n(x => x.kind === 'mission'), 'mission')].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') || 'nothing'; };
-const allMine = () => [...Object.values(saved).filter(x => !window.CLOUD?.owner(x.id)), ...Object.values(squads), ...Object.values(missions).filter(m => !m.guest), ...Object.values(logs)];
+const kinds = l => { const n = f => l.filter(f).length, w = (c, s, p = s + 's') => c ? `${c} ${c === 1 ? s : p}` : ''; return [w(n(x => x.rolls), 'agent'), w(n(x => x.men && x.kind !== 'villain'), 'henchmen list'), w(n(x => x.kind === 'villain'), 'villain'), w(n(x => x.kind === 'mission'), 'mission')].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') || 'nothing'; };
+const allMine = () => [...Object.values(saved).filter(x => !window.CLOUD?.owner(x.id)), ...Object.values(squads), ...Object.values(villains), ...Object.values(missions).filter(m => !m.guest), ...Object.values(logs)];
 let bkIn = null, bkDl = null;
 const bkSay = s => { $('bksay').textContent = s; };
 async function backupText() {
@@ -673,7 +682,7 @@ function sane(x) {
     if (x.kind === 'log' ? Array.isArray(x.items) && x.items.every(z => z && typeof z.text === 'string') && typeof x.mission === 'string' : x.kind === 'mission' ? typeof x.name === 'string' : Array.isArray(x.men) ? x.men.every(m => m && TYPE(m.type)) : x.rolls && typeof x.rolls === 'object') { try { if (x.rolls) works(R.upgrade(x)); else if (x.men) for (const m of x.men) { const nw = x.game === 'n'; if (gameOf(x) !== (R.NPC[m.type] ? 'o' : NWO.MEN[m.type] ? 'n' : 's')) throw new Error('mixed list'); if (x.game === 's') { SI.hits(m); SI.skillText(m); SI.injuries(SI.person(m)); if (m.weapon && !SI.ARMS[m.weapon]) throw new Error('unknown weapon'); } else if (nw) { NWO.skillText(m); NWO.hpLeft(NWO.person(m)); if (m.weapon && !NWO.ARMS[m.weapon]) throw new Error('unknown weapon'); } else R.npcStats(m); } return x; } catch (e) { console.error(e); } }
   return null;
 }
-const mineById = i => saved[i] || squads[i] || missions[i] || logs[i], sorted = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : Array.isArray(v) ? v.map(sorted) : v;
+const mineById = i => saved[i] || squads[i] || villains[i] || missions[i] || logs[i], sorted = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : Array.isArray(v) ? v.map(sorted) : v;
 const sameAs = (x, y) => { const f = z => JSON.stringify(sorted({ ...tame(clone(z)), photo: z.photo ? 1 : '' })); return f(x) === f(y); };
 function offer(text) {
   try { bkIn = readBackup(text); } catch (e) { bkIn = null; $('bkpick').hidden = true; return bkSay(e.message); }
@@ -709,7 +718,7 @@ function takeIn(all, st) {
   else if (had && !mine) { const n = Object.values(saved)[0]; a = n ? clone(n) : fresh(); past = []; last.set(a); say('That agent is no longer on your mission.'); }
   draw();
 }
-window.APP = { flush: async () => { if (timer) saveNow(); if (dirty.size) flushSquads(); await chain; }, takeIn, sane, tame, saveOpen: saveNow, say, kinds, waiting: () => [...(timer ? [a.id] : []), ...dirty, ...Object.keys(held)], onDevice: () => Object.values(local.all()), clearDevice: ids => { const m = local.all(); for (const i of ids) delete m[i]; local.write(m); }, assign, setTab, roll: () => $('new').click(), agent: () => a, edit, put, inp, sel, esc, usd, day, today, label, campOf, cache: was, rules: rulesPick, up: squadUp, nwo: isNW, draw: () => draw(), si: isSI, list: (g = 'n') => squad()?.game === g ? squad() : null, lists: (g = 'n') => Object.values(squads).filter(s => s.game === g).sort(byName(s => s.name)), keep: keepSquad, svg: icon, showDoc, saved: () => saved, people: () => Object.values(saved).sort(byName(label)), squads: () => Object.values(squads).sort(byName(s => s.name)), theMission: () => missions[theTab()] || null, allMissions: () => missionList(), enter: id => { setTab(id); hqOpen(); draw(); }, newMission: () => missionForm(''), addMission: m => { missions[m.id] = m; keepSquad(m); }, addSquad: s => { squads[s.id] = s; keepSquad(s); }, ranks, spot, spots, bySpot, moveMen, locBox, locLine, menShut, foldMen, grpRow, standing, logs: () => logs, mission1: id => missions[id], keepLog: p => { dirty.add(p.id); if (!squadTimer) squadTimer = setTimeout(flushSquads, 700); }, makeup, manFacts: (s, m) => HQ.man(s, m), quiet: fn => OPLOG.quiet(fn), roster: () => missionForm(theTab()), dropFrom,  change, swap, raw: i => clone(saved[i]), facts, leave: () => screen(false),
+window.APP = { flush: async () => { if (timer) saveNow(); if (dirty.size) flushSquads(); await chain; }, takeIn, sane, tame, saveOpen: saveNow, say, kinds, waiting: () => [...(timer ? [a.id] : []), ...dirty, ...Object.keys(held)], onDevice: () => Object.values(local.all()), clearDevice: ids => { const m = local.all(); for (const i of ids) delete m[i]; local.write(m); }, assign, setTab, roll: () => $('new').click(), agent: () => a, edit, put, inp, sel, esc, usd, day, today, label, campOf, cache: was, rules: rulesPick, up: squadUp, nwo: isNW, draw: () => draw(), si: isSI, list: (g = 'n') => squad()?.game === g ? squad() : null, lists: (g = 'n') => Object.values(squads).filter(s => s.game === g).sort(byName(s => s.name)), keep: keepSquad, svg: icon, showDoc, saved: () => saved, people: () => Object.values(saved).sort(byName(label)), squads: () => Object.values(squads).sort(byName(s => s.name)), theMission: () => missions[theTab()] || null, allMissions: () => missionList(), enter: id => { setTab(id); hqOpen(); draw(); }, newMission: () => missionForm(''), addMission: m => { missions[m.id] = m; keepSquad(m); }, addSquad: s => { squads[s.id] = s; keepSquad(s); }, villains: () => Object.values(villains).sort(byName(v => v.name)), addVillain: v => { villains[v.id] = v; keepSquad(v); }, dropVillain: i => { delete villains[i]; dirty.delete(i); if (store) send(() => store.del(i), 'Deleted'); }, photoUrl, photoFrom, loadImg, crop, villScreen, ranks, spot, spots, bySpot, moveMen, locBox, locLine, menShut, foldMen, grpRow, standing, logs: () => logs, mission1: id => missions[id], keepLog: p => { dirty.add(p.id); if (!squadTimer) squadTimer = setTimeout(flushSquads, 700); }, makeup, manFacts: (s, m) => HQ.man(s, m), quiet: fn => OPLOG.quiet(fn), roster: () => missionForm(theTab()), dropFrom,  change, swap, raw: i => clone(saved[i]), facts, leave: () => screen(false),
   openAgent: i => { if (theTab() !== 'all' && onMission(saved[i]) !== theTab()) setTab(onMission(saved[i]) || 'all'); open(saved[i]); screen(false); }, openCrew: (i, man) => { const s = squads[i]; if (s) { openList = i; Q.game = gameOf(s); H.npc = null; delete was.hform; delete was.slists; if (man) s.game ? (s.game === 'n' ? NWUI : SIUI).aim(man) : aimMan(man); } else { Q.game = rulesOf(missions[theTab()]) || 'o'; delete was.sform; } screen(true); draw(); if (man) $({ n: 'nwcalc', s: 'simcalc' }[s.game] || 'calc').scrollIntoView(); },
   convert: () => { const x = toSI(); x.on = true; a.si = x; SIUI.reset(); },
   mission: missionField, missions: () => missionsFor(a), onMission, rulesOf, ruleOf, missionRules: () => RULESETS, missionName: () => onMission(a) ? missions[a.mission].name : '', stamp: (x, id = onMission(a)) => stamp(x, id), redraw: () => { for (const k in was) if (/^(si|nw)-/.test(k)) delete was[k]; draw(); } };
