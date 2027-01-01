@@ -67,12 +67,29 @@ const calc = () => { const t = on() ? C.traits(a) : R.traits(a.rolls, a.player, 
 
 /* ---------- drawing: a part is only redrawn when its markup changed ---------- */
 const was = {};
-const put = (id, html) => { if (was[id] !== html) { was[id] = html; $(id).innerHTML = html; } };
+/* Text somebody is still typing outlives a redraw of its section. A section whose cached copy was thrown away (as after Add) starts empty. */
+let typed = '', carried = null;
+const textBox = c => /^(INPUT|TEXTAREA)$/.test(c?.tagName) && !/^(checkbox|radio|file|button|range)$/.test(c.type);
+function put(id, html) {
+  if (was[id] === html) return; const box = $(id), half = was[id] === undefined ? [] : [...box.querySelectorAll('input,textarea')].filter(c => c.id && textBox(c) && c.value !== c.defaultValue && (c.id === typed || !c.defaultValue && (c.dataset.enter || /^hn-/.test(c.id)))).map(c => [c.id, c.defaultValue, c.value, c === document.activeElement, c.selectionStart, c.selectionEnd, c.scrollTop]);
+  was[id] = html; const outer = carried; carried = new Set(half.map(z => z[0])); try { box.innerHTML = html; } finally { carried = outer; }
+  for (const [i, before, v, at, from, to, top] of half) { const c = $(i); if (!c || !box.contains(c) || c.defaultValue !== before || c.value !== before) continue; c.value = v; if (at) { c.focus({ preventScroll: true }); try { c.setSelectionRange(from, to); } catch { /* number boxes have no caret position */ } } c.scrollTop = top; }
+}
+for (const k of ['change', 'blur', 'focusout']) window.addEventListener(k, e => { if (carried?.has(e.target.id)) e.stopImmediatePropagation(); }, true);      // browsers report a change when a box in use is redrawn; the new box carries the text on
+document.addEventListener('input', e => { if (textBox(e.target) && e.target.id) typed = e.target.id; }, true);
+document.addEventListener('change', e => { if (e.target.id === typed) typed = ''; }, true);
+document.addEventListener('focusout', e => { if (typed && e.target.id === typed && e.target.isConnected) { const c = e.target; typed = ''; if (c.value !== c.defaultValue) c.dispatchEvent(new Event('change', { bubbles: true })); } }, true);      // a box that was redrawn while in use does not report its own change
+/* Save what is still being typed when the page is closed, reloaded or put in the background. */
+function settle(closing) {
+  const c = document.activeElement, id = c?.id; if (!typed || id !== typed || !textBox(c) || /^n?add-|^(hn|hv|hx|ac|im)-/.test(id)) return; typed = ''; const pos = [c.selectionStart, c.selectionEnd, c.scrollTop], text = c.value, real = window.setTimeout;
+  if (closing) window.setTimeout = (f, ms, ...a) => ms > 0 ? real(f, ms, ...a) : (f(...a), 0); try { c.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) { console.error(e); } finally { window.setTimeout = real; }
+  if (!closing) setTimeout(() => { const n = $(id); if (!n || document.activeElement !== n && document.activeElement !== document.body) return; n.focus({ preventScroll: true }); if (n.value !== text && n.value === text.trim()) n.value = text; try { n.setSelectionRange(pos[0], pos[1]); } catch { /* as above */ } n.scrollTop = pos[2]; }, 30);
+}
 const inp = (id, label, v, x = '') => `<div><label for="${id}">${label}</label><input id="${id}" value="${esc(v)}" ${x}></div>`;
 const sel = (id, label, v, opts) => `<div>${label ? `<label for="${id}">${label}</label>` : ''}<select id="${id}" ${label ? '' : 'aria-label="Area of knowledge"'}>${opts.map(([k, n]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
 /* Stand-in portraits, made with AI: invented people, twelve men and twelve women. The first half of each group of six has no glasses.
    a.face is the player's pick; a.look is rolled with the agent; agents from before that go by their id. */
-const PLAIN = [0, 1, 2, 6, 7, 8], SPECS = [3, 4, 5, 9, 10, 11], faceList = () => a.specs.on || (isSI() && SI.has(a.si, 'Vision Impairment')) ? [...SPECS, ...PLAIN] : [...PLAIN, ...SPECS];
+const PLAIN = [0, 1, 2, 6, 7, 8, 12, 13, 14, 18, 19, 20], SPECS = [3, 4, 5, 9, 10, 11, 15, 16, 17, 21, 22, 23], faceList = () => a.specs.on || (isSI() && SI.has(a.si, 'Vision Impairment')) ? [...SPECS, ...PLAIN] : [...PLAIN, ...SPECS];
 const faceNow = () => a.face ?? faceList()[a.look ?? [...a.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % 3], faceUrl = () => `faces/${a.sex === 'f' ? 'f' : 'm'}${faceNow()}.jpg`;
 
 function draw() {
@@ -704,5 +721,6 @@ const begin = d => { a = R.upgrade(d?.a || last.get() || fresh()); past = (d?.pa
 const hot = window.claude?.hot; hot?.snapshot?.(() => ({ a, M, H, past: past.slice(-10) }));
 hot?.ready ? hot.ready(start) : start(hot?.data);
 $('mdlg').addEventListener('change', e => { e.stopPropagation(); if (e.target.id === 'md-rules') missionForm(editing, true); });        // nothing in the mission form takes effect until it is saved
-addEventListener('pagehide', () => { if (timer) saveNow(); if (dirty.size) flushSquads(); });
+addEventListener('pagehide', () => { window.LEAVING = true; settle(true); if (timer) saveNow(); if (dirty.size) flushSquads(); }); addEventListener('pageshow', () => { window.LEAVING = false; });
+document.addEventListener('visibilitychange', () => { if (document.hidden && !window.LEAVING) { settle(false); setTimeout(() => { if (timer) saveNow(); if (dirty.size) flushSquads(); }); } });
 }

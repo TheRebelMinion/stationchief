@@ -6,7 +6,7 @@
   const base = new Map(), unsent = new Map(), stale = new Set();      // base: each record as the server last had it; unsent: saves waiting for a connection
 
   async function call(what, data = {}) {
-    let r, x; try { r = await fetch('api.php?a=' + what, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Station-Chief': '1' }, body: JSON.stringify(data) }); x = await r.json(); } catch (e) { throw Object.assign(new Error('no connection'), { offline: true, say: 'No connection to the server. Try again in a moment.' }); }
+    let r, x; const body = JSON.stringify(data); try { r = await fetch('api.php?a=' + what, { method: 'POST', keepalive: !!window.LEAVING && body.length < 60000, credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json', 'X-Station-Chief': '1' }, body }); x = await r.json(); } catch (e) { throw Object.assign(new Error('no connection'), { offline: true, say: 'No connection to the server. Try again in a moment.' }); }
     if (!r.ok) { if (x.banned) { try { localStorage.removeItem(KEEP()); } catch {} unsent.clear(); me = null; clearTimeout(timer); clearTimeout(look.t); face(); page('in', x.error); } else if (r.status === 401 && me) lost(); throw Object.assign(new Error(x.error), { say: x.error, code: r.status, offline: r.status >= 500 }); } return x;
   }
 
@@ -31,6 +31,7 @@
     async set(x) {
       if (x.kind === 'mission' && x.guest) return; x = copy(x); const m = base.get(x.id), late = () => { if (stale.delete(x.id)) { since = 0; soon(300); } };
       let steps = m && diff(m.doc, x); if (m && !steps.length) { unsent.delete(x.id); hold(); late(); return; }
+      if (window.LEAVING) { unsent.set(x.id, x); hold(); }      // the page is closing: kept on this device too, until the next visit confirms it
       try {
         const r = await call('save', m ? { id: x.id, steps, base: m.rev } : { id: x.id, doc: x }); base.set(x.id, { rev: r.rev, who: m?.who, doc: r.doc ? tidy(r.doc, m?.who) || x : x }); unsent.delete(x.id); hold(); stale.delete(x.id);
         if (r.rev === since + 1) since = r.rev; if (r.doc && !same(base.get(x.id).doc, x)) setTimeout(show); online();
