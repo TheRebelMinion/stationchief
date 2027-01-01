@@ -1,0 +1,25 @@
+/* Skills, areas of knowledge, languages and advantages always appear as tables. tables(): one under another or side by side, for a page or a card.
+   strip(): the same numbers laid out sideways, for a henchman's row in a list. rows(): what the villain form edits. */
+(() => {
+  const g = typeof window === 'undefined' ? global : window, R = g.RULES || require('./rules.js'), S = g.SI || require('./si.js'), N = g.NWO || require('./nwo.js'), esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), DASH = '\u2014';
+  const TONGUES = new Set([...R.ALL_LANGS, ...N.TONGUES, 'Farsi', 'Ukranian', 'Gaelic', 'Flemish', 'Chinese']), isTongue = n => TONGUES.has(n.replace(/\s*\((native|n)\)$/i, '').replace(/^\*/, '').trim());
+  /* "Chemistry 88, Driving (Automobile-3)" as pairs of words and a number or die */
+  const cut = t => { const out = []; let d = 0, b = ''; for (const c of String(t || '').replace(/\.\s*$/, '')) { if (c === '(') d++; if (c === ')') d = Math.max(0, d - 1); if (!d && /[,;\n]/.test(c)) { out.push(b); b = ''; } else b += c; } return [...out, b].map(z => z.trim()).filter(Boolean); };
+  const rows = (t, q) => cut(t).map(z => { const m = q === 'n' ? /^(.*?)[\s(:-]*(d(?:4|6|8|10|12))\)?$/i.exec(z) : /^(.*?)\s*[(:-]?\s*(\d{1,3})\s*%?\)?$/.exec(z); if (!m || !m[1]) return [z, '']; let n = m[1].trim(); if ((n.match(/\(/g) || []).length > (n.match(/\)/g) || []).length) n = n.replace(/[\s:-]+$/, '') + ')'; return [n, q === 'n' ? m[2].toLowerCase() : m[2]]; });
+  const text = (l, q) => l.filter(z => z[0].trim()).map(([n, v]) => { n = n.trim().replace(/[,;]/g, ' '); return v === '' || v === undefined ? n : q === 's' && +v <= 15 || q === 'p' ? `${n} (${v})` : `${n} ${v}`; }).join(', ');
+  function groups(m, q) {
+    const out = [], add = (title, cols, l) => { if (l.length) out.push({ title, cols, rows: l }); };
+    if (q === 'o') { const l = m.knows && m.knows.length ? m.knows.map(([a, v]) => [a.replace(/^Engineering, (.+)$/, 'Engineering ($1)'), v]) : rows(m.also, 'o'); add('Areas of knowledge', ['Area of knowledge', 'Score'], l.filter(z => !isTongue(z[0]))); add('Languages', ['Language', 'Score'], l.filter(z => isTongue(z[0]))); }
+    else if (q === 's') {
+      const p = S.person(m), t = S.stats(m); add('Skills', ['Skill', 'Level', 'Score'], [...m.skills.map(z => [S.nameOf(z), S.fixed(z.k) ? DASH : z.at ? DASH : z.lv, z.at ?? S.score(p, z, t)]), ...(m.tech || []).map(z => [z.name, 'Technique', DASH]), ...rows(m.also, 's').map(([n, v]) => [n, v === '' ? DASH : v, DASH])]);
+      if (m.advt !== undefined || m.type === 'i-named') { const l = [...m.adv.map(z => [z.name, 'Advantage', z.pts]), ...m.dis.map(z => [z.name, 'Disadvantage', z.pts])]; add('Advantages and disadvantages', ['Trait', 'Kind', 'Points'], l); }
+    } else {
+      const at = (s, p) => N.die(N.step(m.tr[N.SKILLS[s.k].t], p)), l = []; for (const s of m.skills) { if (s.at) { l.push([s.k, N.SKILLS[s.k].t, N.die(s.at)]); continue; } l.push([s.k, N.SKILLS[s.k].t, at(s, (s.up || {})['*'] || 1)]); for (const [p, v] of Object.entries(s.up || {})) if (p !== '*' && v > 1) l.push([`${s.k}: ${p}`, N.SKILLS[s.k].t, at(s, v)]); }
+      for (const s of m.styles || []) l.push([s.name, 'Fighting style', N.die(s.i)]); for (const [n, v] of rows(m.also, 'n')) l.push([n, DASH, v || DASH]); add('Skills', ['Skill', 'Tradecraft', 'Die'], l);
+    } return out;
+  }
+  const tables = (m, q) => { const l = groups(m, q); return l.length ? `<div class="sktabs">${l.map(z => `<table class="sktab"><thead><tr>${z.cols.map((c, i) => `<th scope="col"${i ? ' class="n"' : ''}>${c}</th>`).join('')}</tr></thead><tbody>${z.rows.map(r => `<tr>${r.map((v, i) => i ? `<td class="n">${i === r.length - 1 ? `<b>${esc(v)}</b>` : esc(v)}</td>` : `<th scope="row">${esc(v)}</th>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}</div>` : ''; };
+  const strip = (m, q, wide = 6) => { const l = groups(m, q).flatMap(z => z.rows.map(r => [r[0], z.cols[1] === 'Kind' ? (r[1] === 'Advantage' ? '+' : '\u2212') + r[2] : r[2] === DASH && r[1] !== DASH ? r[1] : r[r.length - 1]])); if (!l.length) return ''; const a = []; for (let i = 0; i < l.length; i += wide) a.push(l.slice(i, i + wide)); return `<table class="skstrip">${a.map(k => `<tr>${k.map(z => `<th scope="col">${esc(z[0])}</th>`).join('')}</tr><tr>${k.map(z => `<td>${esc(z[1])}</td>`).join('')}</tr>`).join('')}</table>`; };
+  const PRINT = '.sktabs{display:flex;flex-wrap:wrap;gap:0 28px;align-items:flex-start}.sktab{border-collapse:collapse;margin:0 0 8px;width:auto}.sktab th,.sktab td{text-align:left;font-weight:normal;border-bottom:1px solid #bbb;padding:2px 14px 2px 0}.sktab thead th{font-weight:bold;border-bottom:1.5px solid #000}.sktab .n{text-align:right;padding-right:0;padding-left:8px}.skstrip{border-collapse:collapse;width:auto!important;font-size:8pt}.skstrip th,.skstrip td{border:1px solid #bbb!important;padding:1px 5px!important;text-align:center;font-weight:normal}.skstrip td{font-weight:bold}';
+  g.SKILLTAB = { groups, tables, strip, rows, text, isTongue, PRINT }; if (typeof module !== 'undefined') module.exports = g.SKILLTAB;
+})();
