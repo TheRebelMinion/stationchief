@@ -1,6 +1,6 @@
 /* The welcome for someone new, and a small sample mission to try. The adventure, its people and their numbers are original to Station Chief. Everything the sample makes is marked `sample`, so it can all be taken away again. */
 (() => {
-  const A = APP, $ = i => document.getElementById(i), { esc } = A, KEY = 'welcome-done'; let open = false, ask = false, seen = false;
+  const A = APP, $ = i => document.getElementById(i), { esc } = A, KEY = 'welcome-done'; let open = false, ask = false, seen = false, auto = false;
   const done = () => { try { return !!localStorage.getItem(KEY); } catch { return false; } }, finish = () => { try { localStorage.setItem(KEY, '1'); } catch {} };
   const sample = () => A.allMissions().find(x => x.sample), empty = () => !A.people().length && !A.squads().length && !A.villains().length && !A.allMissions().length;
   const uid = p => p + Date.now().toString(36) + Math.floor(Math.random() * 1e8).toString(36);
@@ -49,7 +49,7 @@
   /* ---- the panel ---- */
   const btn = (k, t, c = '') => `<button data-w="${k}" id="w-${k}"${c ? ` class="${c}"` : ''}>${t}</button>`;
   function draw() {
-    const box = $('welcome'); if (!box) return; if (!seen && !done() && empty() && !document.documentElement.classList.contains('hq')) open = true; seen = true; box.hidden = !open; $('helpbtn').setAttribute('aria-expanded', open); if (!open) return A.put('welcome', '');
+    const box = $('welcome'); if (!box) return; if (!seen && !done() && empty() && !document.documentElement.classList.contains('hq')) open = auto = true; seen = true; if (open && auto && !empty()) { open = auto = false; finish(); } box.hidden = !open; $('helpbtn').setAttribute('aria-expanded', open); if (!open) return A.put('welcome', '');
     const x = sample(), own = window.CLOUD?.on(), now = ['o', 's', 'n'].includes(A.ruleOf(A.agent())) ? A.ruleOf(A.agent()) : 'o';
     A.put('welcome', `<div class="sheet"><div class="head"><h2 id="whead" tabindex="-1">Welcome to Station Chief</h2>${btn('shut', 'Close')}</div>
       <p class="wlead">Make agents, build missions and run the game for the Top Secret role-playing game, in any of its editions: the original, the Companion, Top Secret/S.I. and New World Order.</p>
@@ -59,7 +59,7 @@
       <div class="wnews"><p><b>New improvements arrive nearly every day, so check back often.</b> <button class="inlink" data-news>See what\u2019s new</button></p><p><b>Found something wrong, or have an idea?</b> Choose <b>Bugs &amp; ideas</b> in the upper right. Bug reports, feature requests and feedback all help.</p>${window.STATION_SITE && !own ? '<p>You can use everything here without an account, and your work is kept in this browser. Create a free account to use it on other devices and play missions with others.</p>' : ''}</div></div>`);
   }
   const acts = { shut: () => { open = ask = false; finish(); draw(); $('helpbtn').focus({ preventScroll: true }); }, roll: () => { open = false; finish(); $('toagent').click(); A.roll(); draw(); }, ops: () => { open = false; finish(); $('toops').click(); draw(); }, load: () => load($('w-rules').value), open: () => go(sample()), clear: () => { if (!ask) { ask = true; draw(); $('w-clear').focus(); return; } clear(); } };
-  document.addEventListener('click', e => { const b = e.target.closest?.('[data-w],#helpbtn'); if (!b) return; e.stopImmediatePropagation(); if (b.id === 'helpbtn') { open = !open; ask = false; draw(); if (open) { window.scrollTo(0, 0); $('whead').focus({ preventScroll: true }); } } else acts[b.dataset.w](); }, true);
+  document.addEventListener('click', e => { const b = e.target.closest?.('[data-w],#helpbtn'); if (!b) return; e.stopImmediatePropagation(); if (b.id === 'helpbtn') { open = !open; ask = auto = false; draw(); if (open) { window.scrollTo(0, 0); $('whead').focus({ preventScroll: true }); } } else acts[b.dataset.w](); }, true);
   for (const k of ['change', 'input']) document.addEventListener(k, e => { if (e.target.id === 'w-rules') e.stopImmediatePropagation(); }, true);
   window.WELCOME = { draw };
 })();
