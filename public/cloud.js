@@ -180,7 +180,7 @@
       <section class="wide brend"><button data-cl="leave">${kick === -1 ? 'Leave for good?' : 'Leave this mission'}</button></section>`); MAPS.after();
   }
   function lobby() {
-    put('lobbyguest', me ? `${briefs.length ? '<h2>Missions you play in</h2><div class="mgrid">' + briefs.map(x => `<button class="mission st-${esc(x.status || 'plan')}" data-cl="enter|${x.id}"><span class="mname">${esc(x.name)}</span><span class="dim">Run by ${esc(x.by)}${x.place ? ', ' + esc(x.place) : ''}</span><span>${(n => n ? `${n} of your agents ${n === 1 ? 'is' : 'are'} on it.` : 'You have no agent on it yet.')(A.people().filter(z => !owner(z.id) && A.onMission(z) === x.id).length)}</span></button>`).join('') + '</div>' : ''}` : '');
+    put('lobbyguest', me ? `${briefs.length ? '<h2>Missions you play in</h2><div class="mgrid">' + briefs.map(x => `<button class="mission st-${esc(x.status || 'plan')}${/^[osn]$/.test(A.rulesOf(x)) ? ' ed-' + A.rulesOf(x) : ''}" data-cl="enter|${x.id}"><span class="mname">${esc(x.name)}</span><span class="dim">Run by ${esc(x.by)}${x.place ? ', ' + esc(x.place) : ''}</span><span>${(n => n ? `${n} of your agents ${n === 1 ? 'is' : 'are'} on it.` : 'You have no agent on it yet.')(A.people().filter(z => !owner(z.id) && A.onMission(z) === x.id).length)}</span></button>`).join('') + '</div>' : ''}` : '');
   }
   const pasted = async (t, ok) => { try { await navigator.clipboard.writeText(t); told = ok; } catch { told = t; } A.draw(); };
   const ACT = {
