@@ -198,7 +198,7 @@ function drawTabs() {
   const group = (n, l) => l.length ? `<span class="gl">${n}</span>` + l.join('') : '', person = s => `<button data-id="${esc(s.id)}" aria-pressed="${!up && !hqUp() && s.id === a.id}">${esc(label(s))}</button>`;
   put('files', (up ? '' : group('Agents', few(people.filter(s => s.player !== false))) + group('NPCs', few(people.filter(s => s.player === false)))) + (!up ? '' : group('Lists', lists.map(s => `<button data-squad="${esc(s.id)}" aria-pressed="${up && q === s}">${esc(s.name)} (${s.men.length})</button>`)))
     || (missions[t] ? `<p>${up ? 'No henchmen' : 'No stored agents'} on this mission yet.</p>` : up ? `<p>${t === '' ? 'Every list is on a mission.' : 'No henchmen stored yet. Create a list below.'}</p>` : t === '' && Object.keys(saved).length ? '<p>Everyone is on a mission.</p>' : '<p>No agents stored yet. Roll one you like, then store it.</p>'));
-  window.WELCOME?.draw(); if (rosterUp()) ROSTER.draw(); if (villUp()) VILLAINS.draw();
+  window.WELCOME?.draw(); window.NEWS?.ready(); if (rosterUp()) ROSTER.draw(); if (villUp()) VILLAINS.draw();
   if (hqUp()) { if (lobbyUp()) HQ.lobby(); else if (missions[t]) HQ.draw(); else opsHome(true); }
 }
 function dropFrom(x) { if (x.men) { x.mission = ''; keepSquad(x); } else if (x.id === a.id) edit(() => { a.mission = ''; }); else { const y = clone(x); y.mission = ''; storeAgent(y); } }

@@ -37,7 +37,17 @@ function db(): PDO {
   if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 2) $db->exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS images(id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, type TEXT NOT NULL, w INTEGER NOT NULL, h INTEGER NOT NULL, size INTEGER NOT NULL, made INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS images_o ON images(owner); PRAGMA user_version=2; COMMIT;");
   if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 3) $db->exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS stats(day TEXT NOT NULL, k TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, k)); CREATE TABLE IF NOT EXISTS visitors(day TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY(day, v)); CREATE TABLE IF NOT EXISTS salt(day TEXT PRIMARY KEY, v TEXT NOT NULL); PRAGMA user_version=3; COMMIT;");
   if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 4) $db->exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS bugs(id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, user INTEGER, text TEXT NOT NULL, mail TEXT NOT NULL, page TEXT NOT NULL, rules TEXT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL, browser TEXT NOT NULL, errors TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0); PRAGMA user_version=4; COMMIT;");
+  if ((int) $db->query('PRAGMA user_version')->fetchColumn() < 5) $db->exec("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, kind TEXT NOT NULL, day TEXT NOT NULL, version TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, stamp INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0); ALTER TABLE users ADD COLUMN news INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=5; COMMIT;");
   return $db;
+}
+/* What's new. Entries that ship with a release (updates.js) are copied in once; after that they are the owner's to edit or remove. */
+function posts($u): array {
+  $f = __DIR__ . '/updates.js'; $src = is_file($f) ? (string) file_get_contents($f) : ''; $sum = crc32($src);
+  if ($src !== '' && (int) q("SELECT COALESCE((SELECT v FROM meta WHERE k='updates'), -1)")->fetchColumn() !== $sum) {
+    $at = strpos($src, '['); $l = json_decode(substr($src, $at, strrpos($src, ']') - $at + 1)); if (is_array($l)) foreach (array_reverse($l) as $x) q('INSERT OR IGNORE INTO posts(key, kind, day, version, title, body, stamp) VALUES(?,?,?,?,?,?,?)', $x->key, 'update', $x->date, $x->version, $x->title, '- ' . implode("\n- ", $x->items), !empty($x->quiet) ? 0 : 1 + (int) q('SELECT COALESCE(MAX(stamp), 0) FROM posts')->fetchColumn());
+    q("INSERT INTO meta VALUES('updates', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", $sum);
+  }
+  return ['list' => q('SELECT id, kind, day AS date, version, title, body, stamp FROM posts WHERE hidden=0 ORDER BY day DESC, id DESC LIMIT 200')->fetchAll()] + ($u ? ['seen' => (int) $u->news] : []);
 }
 function q(string $sql, ...$v): PDOStatement { $s = db()->prepare($sql); $s->execute($v); return $s; }
 function one(string $sql, ...$v) { return q($sql, ...$v)->fetch() ?: null; }
@@ -200,7 +210,7 @@ $do = [
   'signup' => function ($in) {
     $ip = ip(); slow("up:$ip", 8, 3600); slow('up', 200, 86400); if (one('SELECT 1 FROM shut WHERE ip=? AND until>?', $ip, time())) stop('New accounts cannot be made from this connection right now.', 403); $e = email($in->email ?? null); $n = person($in->name ?? null); $p = secret($in->password ?? null); tried("up:$ip", 'up'); if (hostile($in->name ?? '') !== null) stop('Choose an ordinary name.');
     if (one('SELECT 1 FROM users WHERE email=?', $e)) stop('There is already an account with that email. Sign in instead, or reset the password.', 409);
-    q('INSERT INTO users(email,name,pass,live,made) VALUES(?,?,?,?,?)', $e, $n, password_hash($p, PASSWORD_DEFAULT), bin2hex(random_bytes(12)), time()); $id = (int) db()->lastInsertId(); enter($id); tell($id); return ['me' => card(one('SELECT * FROM users WHERE id=?', $id))];
+    q('INSERT INTO users(email,name,pass,live,made) VALUES(?,?,?,?,?)', $e, $n, password_hash($p, PASSWORD_DEFAULT), bin2hex(random_bytes(12)), time()); $id = (int) db()->lastInsertId(); q('UPDATE users SET news=(SELECT COALESCE(MAX(stamp), 0) FROM posts) WHERE id=?', $id); enter($id); tell($id); return ['me' => card(one('SELECT * FROM users WHERE id=?', $id))];
   },
   'login' => function ($in) {
     $e = strtolower(text($in->email ?? '', 200)); $ip = ip(); slow("in:$ip:$e", 8, 900); slow("in:$ip", 40, 900); slow("in:$e", 60, 3600); $u = one('SELECT * FROM users WHERE email=?', $e); $p = is_string($in->password ?? null) ? $in->password : '';
@@ -281,6 +291,13 @@ $do = [
   /* for the site owner only */
   'usage' => function ($in) { boss(); $from = (new DateTimeImmutable('now', new DateTimeZone('America/Los_Angeles')))->modify('-89 days')->format('Y-m-d'); $n = []; foreach (q('SELECT day, k, n FROM stats WHERE day>=? ORDER BY day', $from)->fetchAll() as $r) $n[$r->day][$r->k] = (int) $r->n;
     $new = []; foreach (q('SELECT made FROM users WHERE id<>1 AND made>?', time() - 91 * 86400)->fetchAll(PDO::FETCH_COLUMN) as $t) { $d = today((int) $t); $new[$d] = ($new[$d] ?? 0) + 1; } return ['today' => today(), 'since' => one('SELECT MIN(day) AS d FROM stats')->d, 'days' => (object) $n, 'new' => (object) $new, 'accounts' => (int) q('SELECT COUNT(*) FROM users WHERE id<>1')->fetchColumn()]; },
+  'posts' => fn($in) => posts(me(false)),
+  'postseen' => function ($in) { $u = me(); q('UPDATE users SET news=MAX(news, MIN(?, (SELECT COALESCE(MAX(stamp), 0) FROM posts))) WHERE id=?', (int) ($in->stamp ?? 0), $u->id); return ['ok' => true]; },
+  'postsave' => function ($in) {
+    $u = boss(); posts($u); $i = (int) ($in->id ?? 0); $k = ($in->kind ?? '') === 'note' ? 'note' : 'update'; $t = text($in->title ?? '', 120); $b = is_string($in->body ?? null) ? mb_substr(trim(preg_replace('/[\x00-\x08\x0b-\x1f\x7f]+/u', '', $in->body) ?? ''), 0, 8000) : ''; if ($t === '' || $b === '') stop('Give it a heading and some words.'); if (hostile([$t, $b]) !== null) stop('That text looks like program code, so it was not saved.');
+    $s = 1 + (int) q('SELECT COALESCE(MAX(stamp), 0) FROM posts')->fetchColumn(); $show = !empty($in->show); if ($i) { if (!one('SELECT 1 FROM posts WHERE id=? AND hidden=0', $i)) stop('That one is gone.', 404); q('UPDATE posts SET title=?, body=?' . ($show ? ', stamp=' . $s : '') . ' WHERE id=?', $t, $b, $i); } else q('INSERT INTO posts(kind, day, version, title, body, stamp) VALUES(?,?,?,?,?,?)', $k, today(), $k === 'update' ? text($in->version ?? '', 20) : '', $t, $b, $show ? $s : 0);
+    return posts($u); },
+  'postdrop' => function ($in) { $u = boss(); q('UPDATE posts SET hidden=1 WHERE id=?', (int) ($in->id ?? 0)); return posts($u); },
   /* bug reports: anyone may send one; only the site owner reads them */
   'bug' => function ($in) {
     global $local, $box; $ip = ip(); slow("bug:$ip", 6, 3600); slow('bug', 120, 86400); if (one('SELECT 1 FROM shut WHERE ip=? AND until>?', $ip, time())) stop('Reports cannot be sent from this connection right now.', 403); if (text($in->more ?? '', 10) !== '') return ['ok' => true];      // a robot filled the hidden box
