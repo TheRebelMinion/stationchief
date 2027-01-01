@@ -110,7 +110,7 @@
     const join = (a, b) => [a, ...b].filter(Boolean).join('\n\n'); let n = join(x.notes, notes); if (n.length > 12000) { const at = Math.max(n.lastIndexOf('\n', 12000), 8000); admin.unshift('Rest of the briefing\n' + n.slice(at).trim()); n = n.slice(0, at).trim(); } x.notes = n; x.admin = join(x.admin, admin).slice(0, 100000);
     if (JSON.stringify(x).length > 1200000) return say('That is more text than one mission can hold. Set some parts to \u201cLeave out.\u201d');
     if (x0) A.keep(x); else A.addMission(x); const id = x.id, pics = [...W.maps].sort((a, b) => a - b), jobs = []; if (pics.length) { say(''); for (const p of pics) { const c = await picture(p, 2600); jobs.push([`${safe(W.name, 60)}, page ${p}`, async () => c]); } }
-    shut(); A.enter(id); A.draw(); $('hqscenes').scrollIntoView({ block: 'start' }); if (jobs.length) await MAPS.store(jobs);
+    shut(); A.enter(id); A.draw(); HQ.reveal('hqscenes', 'start'); if (jobs.length) await MAPS.store(jobs);
   }
 
   const DO = { shut, pick: () => { $('imp-file').value = ''; $('imp-file').click(); }, ocr: scan, asis: () => sort(W.pages), enough: () => { W.enough = true; $('impstop').disabled = true; tell('Finishing the pages it has started\u2026'); }, make,
