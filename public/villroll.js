@@ -42,7 +42,7 @@
   function who(sex) { const place = one(Object.keys(PLACES)), [tongue, m, f, l] = PLACES[place]; sex = sex || (d(2) === 1 ? 'f' : 'm'); const last = l.replace('De Luca', 'De\u00a0Luca').replace('Van Wyk', 'Van\u00a0Wyk').split(' '); return { sex, place, tongue, name: `${one((sex === 'f' ? f : m).split(' '))} ${one(last)}`.replace(/\u00a0/g, ' ') }; }
   /* the agent's own steps for the body: height and weight by the tables, age from three dice (kept to grown people), glasses on 3 in 10 */
   function desc(sex, place, k, q) { const dice = [d(6) + 4, d(6) + 4, d(6) + 4], h = [R.d10(), R.d10()], wr = R.d100(), elder = k === 'boss' || k === 'ally' ? d(25) : 0, r = R.rollBody(); return { text: { sex, from: place, age: String(q === 's' ? 24 + d(15) + elder : R.age(dice) + elder), height: R.height(sex, ...h).text, weight: `${C.weight(sex, wr)} lb`, hand: C.handFor(R.d100()), glasses: r.specs.on ? 'y' : 'n' }, dice, h, wr }; }
-  function faceFor(glasses) { const plain = [0, 1, 2, 6, 7, 8, 12, 13, 14, 18, 19, 20]; return one(Array.from({ length: 24 }, (_, i) => i).filter(i => plain.includes(i) !== (glasses === 'y'))); }
+  const faceFor = D => VPHOTO.pick(D.sex, D.glasses);
   /* ---- scores ---- */
   function oScores(k, how) { const roll = () => how === 'threat' ? Math.max(R.d100(), R.d100()) : R.d100(), r = Object.fromEntries(R.PRIMARY.map(([z]) => [z, roll()])); if (how !== 'straight') { const v = Object.values(r).sort((x, y) => y - x), top = KINDS[k][1]; for (const z of top) r[z] = v.shift(); for (const [z] of R.PRIMARY) if (!top.includes(z)) r[z] = v.splice(d(v.length) - 1, 1)[0]; } return r; }
   function oKnows(kn, k, how, tongue, co) {                // as many areas and languages as Knowledge allows, as for an agent
@@ -71,11 +71,11 @@
     const sex = all ? o.sex || '' : was.sex || o.sex || ''; if (all || part === 'name') { me = who(sex); out.name = me.name; out.desc = { ...was, sex: me.sex, from: me.place }; out.tongue = me.tongue; }
     const S0 = (out.desc || was).sex || 'm', from = (out.desc || was).from || '', tongue = out.tongue || o.tongue || PLACES[from]?.[0] || 'English';
     if (all || part === 'title') out.title = one(KINDS[k][5]);
-    if (all || part === 'desc') { const D = desc(S0, from, k, q); out.desc = D.text; if (o.co && q === 'o') out.co = companion(S0, D, D.text.hand); if (all) out.face = faceFor(D.text.glasses); }
+    if (all || part === 'desc') { const D = desc(S0, from, k, q); out.desc = D.text; if (o.co && q === 'o') out.co = companion(S0, D, D.text.hand); if (all) out.face = faceFor(D.text); }
     if (q === 'o') { if (all || part === 'scores') out.sc = oScores(k, how); const kn = (out.sc || p.sc || {}).kn; if (all || part === 'skills' || part === 'scores' && !o.saved) out.skills = oKnows(+kn || R.d100(), k, how, tongue, !!o.co); if (all || part === 'arms') Object.assign(out, oArms(k)); if (o.co && (out.co || p.co) && out.skills) out.co = study({ ...(out.co || p.co) }, out.sc || p.sc, out.skills); }
     else if (['scores', 'skills', 'arms', 'adv', 'all'].includes(part)) { const z = q === 's' ? si(k, how) : nw(k, how); if (all || part === 'scores') out.sc = z.sc; if (all || part === 'skills' || q === 'n' && part === 'scores' && !o.saved) out.skills = z.skills; if (all || part === 'arms') { out.weapon = z.weapon; out.armor = z.armor; } if (q === 's' && (all || part === 'adv')) { out.adv = z.adv; out.dis = z.dis; } if (q === 's' && all) out.luck = z.luck; }
     if (all || part === 'bio') out.bio = bio(q, tongue);
-    if (part === 'face') out.face = faceFor(was.glasses);
+    if (part === 'face') out.face = faceFor(was);
     return out;
   }
   g.VROLL = { roll, KINDS, HOW }; if (typeof module !== 'undefined') module.exports = g.VROLL;
