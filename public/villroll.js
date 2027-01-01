@@ -58,12 +58,9 @@
     const sk = m.skills.map(z => S.fixed(z.k) ? S.SK[z.k].name : `${S.SK[z.k].name} (${z.lv})`).join(', '), list = l => l.map(z => `${z.name} (${z.pts})`).join(', '); return { sc: { ...m.a }, skills: sk, adv: list(m.adv), dis: list(m.dis), luck: m.luck, ...(d(10) <= T[4] ? { weapon: m.weapon || one(S.MEN['i-boss'].arms) } : { weapon: '' }), armor: m.armor }; }
   function nw(k, how) { const T = KINDS[k], m = N.recruit(T[3], +how || 0, 'random', true, ''), die = (t, up) => N.die(Math.max(1, Math.min(5, N.step(m.tr[t], up)))); for (const z of some(Object.keys(N.SKILLS).filter(z => m.tr[N.SKILLS[z].t] && !m.skills.some(s => s.k === z)), Math.max(0, 5 - m.skills.length - m.styles.length))) m.skills.push({ k: z, up: {} });      // five in all, as an agent has
     return { sc: { ...m.a, ...m.tr }, skills: [...m.skills.map(s => `${s.k} ${die(N.SKILLS[s.k].t, Math.max(1, ...Object.values(s.up || {})))}`), ...m.styles.map(s => `${s.name} ${N.die(s.i)}`)].join(', '), weapon: d(10) <= T[4] ? m.weapon || one(N.MEN['n-boss'].arms) : '', armor: m.armor }; }
-  function bio(q, tongue) {
-    const l = [`Manner: ${one(MANNER)}.`, `Wants: ${one(WANTS)}.`, `Weakness: ${one(WEAK)}.`, `Secret: ${one(SECRET)}.`];
-    if (q === 's') l.push(`Psychology: ${S.PROFILE.map(z => `${z} (${S.DEGREE[d(5) - 1]})`).join(', ')}.`);
-    if (q === 'n') { const other = N.languages(tongue); l.push(`Background: ${one(N.BACK)[0]}.`); if (d(4) === 1) l.push(`Impairment: ${one(N.IMP)[0]}.`); l.push(`Languages: ${[`${tongue} (native) d12`, ...other.map(z => `${z.name} ${N.die(z.i)}`)].join(', ')}.`); }
-    return l.join('\n');
-  }
+  /* the personality fields, each rolled by itself or all together */
+  const PER = { manner: () => one(MANNER), wants: () => one(WANTS), weak: () => one(WEAK), secret: () => one(SECRET), psych: () => S.PROFILE.map(z => `${z} (${S.DEGREE[d(5) - 1]})`).join(', '), back: () => one(N.BACK)[0], impair: () => one(N.IMP)[0], langs: t => [`${t} (native) d12`, ...N.languages(t).map(z => `${z.name} ${N.die(z.i)}`)].join(', ') };
+  const persona = (q, tongue) => Object.fromEntries(Object.keys(PER).filter(k => k === 'psych' ? q === 's' : ['back', 'impair', 'langs'].includes(k) ? q === 'n' : true).map(k => [k, k === 'impair' && d(4) > 1 ? '' : PER[k](tongue)]));
   const HOW = { o: [['role', 'Suited to the role'], ['straight', 'Straight rolls, by the book'], ['threat', 'A serious threat, best of two rolls']], s: [['1', 'Seasoned'], ['0', 'Ordinary'], ['2', 'Elite']] }; HOW.n = HOW.s;
   /* one part, or everything. `p` is the form as it stands; the answer holds only what was rolled. */
   function roll(part, p, o) {
@@ -74,7 +71,7 @@
     if (all || part === 'desc') { const D = desc(S0, from, k, q); out.desc = D.text; if (o.co && q === 'o') out.co = companion(S0, D, D.text.hand); if (all) out.face = faceFor(D.text); }
     if (q === 'o') { if (all || part === 'scores') out.sc = oScores(k, how); const kn = (out.sc || p.sc || {}).kn; if (all || part === 'skills' || part === 'scores' && !o.saved) out.skills = oKnows(+kn || R.d100(), k, how, tongue, !!o.co); if (all || part === 'arms') Object.assign(out, oArms(k)); if (o.co && (out.co || p.co) && out.skills) out.co = study({ ...(out.co || p.co) }, out.sc || p.sc, out.skills); }
     else if (['scores', 'skills', 'arms', 'adv', 'all'].includes(part)) { const z = q === 's' ? si(k, how) : nw(k, how); if (all || part === 'scores') out.sc = z.sc; if (all || part === 'skills' || q === 'n' && part === 'scores' && !o.saved) out.skills = z.skills; if (all || part === 'arms') { out.weapon = z.weapon; out.armor = z.armor; } if (q === 's' && (all || part === 'adv')) { out.adv = z.adv; out.dis = z.dis; } if (q === 's' && all) out.luck = z.luck; }
-    if (all || part === 'bio') out.bio = bio(q, tongue);
+    if (all || part === 'per') out.per = persona(q, tongue); if (/^per-/.test(part)) { const f = part.slice(4); let v; for (let i = 0; i < 9 && (!v || v === p.per?.[f]); i++) v = PER[f](tongue); out.per = { ...p.per, [f]: v }; }
     if (part === 'face') out.face = faceFor(was);
     return out;
   }
