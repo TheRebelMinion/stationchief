@@ -54,6 +54,7 @@
     const [k, name, dice, tr, clear, rep, back, langs, sk, st, arm, flaw] = l.trim().split('|'), t = tr.split(' ').map(z => N.STEP[z]);
     MEN['b-' + k] = { name, group: BOOK, dice: dice.split(' ').map(z => N.STEP[z]), tr: { HUMINT: t[0], SIGINT: t[1], TECH: t[2], COMBAT: t[3] }, clear: 'd' + clear, rep: rep === '0' ? '0' : rep.replace(/^(-?)/, (z, m) => m ? '\u2212d' : 'd'), back, langs, skills: skills(sk), styles: st ? st.split(',').map(z => { const [n, i] = z.split('='); return { name: n, i: +i }; }) : [], arms: arm ? [arm] : k === 'choir' ? [''] : ['Walther P22', 'Glock 17', 'Ruger LCR'], flaw: flaw || '' };
   }
+  MEN['n-named'] = { name: 'Named character', group: 'Named characters', dice: [1, 1, 1, 1, 1], top: [], know: [], skills: [], arms: [''], armor: null, hide: true };
   const LEVELS = ['Ordinary', 'Seasoned', 'Elite'], KEYS = N.ATT.map(z => z[0]), FROM = { SIGINT: a => a.intellect, HUMINT: a => Math.max(a.suave, a.nerve), TECH: a => a.intellect, COMBAT: a => a.reflex }, clone = o => JSON.parse(JSON.stringify(o));
   function recruit(type, lv, weapon, fit, name) {
     const T = MEN[type], m = { id: 'w' + Date.now().toString(36) + N.d(1e6).toString(36), type, name, lv: T.tr ? 0 : lv, hurt: 0, temp: 0 }, sway = [-1, 0, 0, 1]; m.a = {};
@@ -66,6 +67,6 @@
   }
   /* the shape the combat calculator and dice read */
   const person = m => ({ fixed: m.a, tr: m.tr, ups: {}, skills: m.skills, styles: m.styles || [], armor: m.armor, hurt: m.hurt || 0, temp: m.temp || 0, arms: m.weapon ? [{ k: m.weapon, name: m.weapon, left: m.left || 0, spare: 0 }] : [], tension: 0, imp: '', log: [] });
-  const skillText = m => m.skills.map(s => { const t = N.SKILLS[s.k].t, up = Object.entries(s.up || {}).filter(z => z[1] > 1), at = p => N.die(N.step(m.tr[t], p)); return `${s.k} ${at((s.up || {})['*'] || 1)}${up.filter(z => z[0] !== '*').length ? ` (${up.filter(z => z[0] !== '*').map(([p, v]) => `${p} ${at(v)}`).join(', ')})` : ''}`; }).concat((m.styles || []).map(s => `${s.name} ${N.die(s.i)}`)).join(', ');
+  const skillText = m => m.skills.map(s => { if (s.at) return `${s.k} ${N.die(s.at)}`; const t = N.SKILLS[s.k].t, up = Object.entries(s.up || {}).filter(z => z[1] > 1), at = p => N.die(N.step(m.tr[t], p)); return `${s.k} ${at((s.up || {})['*'] || 1)}${up.filter(z => z[0] !== '*').length ? ` (${up.filter(z => z[0] !== '*').map(([p, v]) => `${p} ${at(v)}`).join(', ')})` : ''}`; }).concat((m.styles || []).map(s => `${s.name} ${N.die(s.i)}`)).join(', ');
   Object.assign(N, { MEN, LEVELS, BOOKMEN: BOOK, recruit, person, skillText }); if (typeof module !== 'undefined') module.exports = N;
 })();

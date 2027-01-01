@@ -361,6 +361,7 @@
     mech: role('Mechanic', P, 0, 0, ['cd', 'ps'], [ME, TE]), clerk: role('Office worker', P, 0, 0, ['kn', 'ch'], ['Mathematics/Accounting', EC]), servant: role('Household staff', P, 0, 0, ['ch', 'wi'], [HO]), labor: role('Laborer', P, 0, 0, ['ps', 'wi'], ['Engineering, Construction/Civil']), civ: role('Civilian', P, 0, 0, [], [])
   };
   NPC.force = { ...role('Agency assault trooper', F, 1, 0, [], [MIL], '5.56mm NATO M-16'), co: true, flat: 50 };                    // Companion p.25: level zero, every primary trait 50
+  NPC.named = { ...role('Named character', 'Named characters', 0, 0, [], []), hide: true };                                    // exact scores from an adventure; see villains.js
   const NPC_GUNS = ['.22 double-action self-load', '.357 snub-nosed, swing-out revolver', '9mm P-08 Luger self-load', '.45 U.S. Gov. self-load', '5.56mm NATO M-16', '.30 M1 semi-automatic carbine', '9mm short Sterling MK-4', '.45 M3', '12 gauge semi-automatic shotgun', '.410 caliber semi-automatic shotgun'];
   const ARMOR = [[5, 'Vest and helmet', 5], [9, 'Vest', 5], [14, 'Shield', 30], [15, 'Vest and shield', 35], [100, '', 0]];                       // p.37: percent off Coordination
   const armorFor = roll => band(ARMOR, roll);
@@ -384,6 +385,7 @@
   }
   function npcStats(m) {
     const off = (ARMOR.find(x => x[1] === (m.armor || '')) || [0, '', 0])[2], t = m.co ? R.CO.npcTraits(m, off) : traits({ ...m.rolls, cd: round(m.rolls.cd * (100 - off) / 100) }, false);
+    if (m.set) Object.assign(t, m.set);                     // scores printed in the adventure stand as they are
     const w = m.weapon ? accuracy(m.weapon, t.offense + (m.ammo === 'gyrojet' ? 10 : 0)) : null;
     return { t, left: m.life - m.hurt, w, hits: w && w.at.map(v => v ? v[v.length - 1] : null), speed: w && t.offense + w.spd };   // the book gives henchmen improved cylinder, the last choke
   }
