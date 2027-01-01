@@ -61,7 +61,7 @@
       if (base.has(d.id) && busy.has(d.id)) { stale.add(d.id); continue; } base.set(d.id, { rev: d.rev, doc, who: d.who });
     }
     const ids = new Set(r.ids); for (const i of [...base.keys()]) if (!ids.has(i) && !unsent.has(i)) { base.delete(i); fresh = true; } if (!bad && !sync.full && r.ids.some(i => !base.has(i) && !busy.has(i))) { sync.full = true; since = 0; soon(0); } else sync.full = false;
-    me = r.me; players = r.players; codes = r.codes; briefs = r.briefs.map(b => A.tame(b)); face(); if (fresh || news.length || r.news.length || had !== JSON.stringify([players, codes, briefs, me])) show(news, r.news); clearTimeout(look.t); look.t = setTimeout(look, together() ? 4000 : 30000); if (bad) A.say('One player\u2019s agent is damaged and could not be shown.');
+    me = r.me; players = r.players; codes = r.codes; briefs = r.briefs.map(b => A.tame(b)); face(); if (fresh || news.length || r.news.length || had !== JSON.stringify([players, codes, briefs, me])) show(news, r.news); turnBar(); clearTimeout(look.t); look.t = setTimeout(look, every()); if (bad) A.say('One player\u2019s agent is damaged and could not be shown.');
   }).catch(e => { console.error(e); if (me) soon(e.code === 429 ? 60000 : 15000); });
   function show(news = [], texts = []) {
     const e = document.activeElement, id = e?.id, box = e && /^(INPUT|TEXTAREA)$/.test(e.tagName) && !/checkbox|radio|file/.test(e.type), v = box && e.value !== e.defaultValue ? e.value : null, pos = box ? [e.selectionStart, e.selectionEnd] : null;
@@ -69,12 +69,13 @@
     for (const [was, doc] of news) { if (was) OPLOG.know(was); else OPLOG.unsee(doc.id); OPLOG.see(doc); } for (const n of texts) OPLOG.note(n.mid, 'roster', n.text); if (news.length || texts.length) A.draw();
     const f = id && $(id); if (f && document.activeElement !== f && !document.querySelector('dialog[open]')?.contains(document.activeElement)) { f.focus({ preventScroll: true }); if (v !== null) f.value = v; if (pos && pos[0] !== null) try { f.setSelectionRange(...pos); } catch {} } else if (f && v !== null && f !== e) f.value = v;
   }
+  const every = () => inFight().length ? 2000 : together() ? 4000 : 30000;
   const together = () => briefs.length || Object.values(players).some(l => l.length) || Object.keys(codes).length;
   /* A tiny file says when there is anything new, so the server is only asked when there is. */
   async function look() {
     clearTimeout(look.t); if (!me) return;
-    if (!document.hidden) { try { const r = await fetch(`../stationchief-live/${me.live}.txt?${Date.now()}`, { cache: 'no-store', credentials: 'omit' }); if (!r.ok) throw 0; if (+(await r.text()) > since) sync(); } catch { if (Date.now() - (look.last || 0) > 25000) { look.last = Date.now(); sync(); } } }
-    look.t = setTimeout(look, together() ? 4000 : 30000);
+    if (!document.hidden || inFight().length) { try { const r = await fetch(`../stationchief-live/${me.live}.txt?${Date.now()}`, { cache: 'no-store', credentials: 'omit' }); if (!r.ok) throw 0; if (+(await r.text()) > since) sync(); } catch { if (Date.now() - (look.last || 0) > 25000) { look.last = Date.now(); sync(); } } }
+    look.t = setTimeout(look, every());
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && me) look(); });
 
@@ -168,15 +169,36 @@
   function draw(x) {
     $('brief').hidden = !x.guest; $('hqgrid').hidden = !!x.guest; $('hqplay').hidden = $('hqmaps').hidden = !me; if (x.guest) { briefing(x); return true; } if (!me) return false;
     const l = players[x.id] || [], c = codes[x.id], pretty = c ? `${c.slice(0, 5)}-${c.slice(5)}` : '';
-    put('hq-play', `<p>Players see this mission\u2019s name, date, place and team, the objectives and items marked \u201cPlayers know,\u201d and their own agents. Everything else on this page is yours alone.</p>${l.length ? l.map(p => { const mine = A.people().filter(z => A.onMission(z) === x.id && z.id.startsWith(`x${p.id}_`)).map(z => esc(A.label(z))); return `<div class="hqline"><div><b>${esc(p.name)}</b><br><span class="dim">${mine.length ? mine.join(', ') : 'No agent on this mission yet'}</span></div><button data-cl="kick|${p.id}" id="cl-kick-${p.id}">${kick === p.id ? 'Remove for good?' : 'Remove'}</button></div>`; }).join('') : '<p class="dim">No players have joined yet.</p>'}
+    put('hq-play', `<p>Players see this mission\u2019s name, date, place and team, the objectives and items marked \u201cPlayers know,\u201d and their own agents. During a fight they can follow whose turn it is. Everything else on this page is yours alone.</p>${l.length ? l.map(p => { const mine = A.people().filter(z => A.onMission(z) === x.id && z.id.startsWith(`x${p.id}_`)).map(z => esc(A.label(z))); return `<div class="hqline"><div><b>${esc(p.name)}</b><br><span class="dim">${mine.length ? mine.join(', ') : 'No agent on this mission yet'}</span></div><button data-cl="kick|${p.id}" id="cl-kick-${p.id}">${kick === p.id ? 'Remove for good?' : 'Remove'}</button></div>`; }).join('') : '<p class="dim">No players have joined yet.</p>'}
       ${c ? `<p class="accode">Invite code <b class="v">${pretty}</b></p><p class="dim">Anyone with this code can join as a player.</p><div class="row"><button class="main" data-cl="link">Copy invite link</button><button data-cl="code">Copy code</button><button data-cl="fresh">Make a new code</button><button data-cl="off">Turn the code off</button></div>` : `<div class="row"><button class="main" data-cl="fresh">Create an invite code</button></div>`}<p role="status">${esc(told)}</p>`); MAPS.draw(x);
     return false;
   }
+  /* ---- a fight, as a player sees it: only what the server sent, which never includes anyone the Admin keeps hidden ---- */
+  const myTurn = x => { const w = x?.fight?.who[x.fight.now]; return w?.mine && A.saved()[w.mine] ? w : null; }, inFight = () => briefs.filter(x => x.fight && x.fight.who.some(w => w.mine && A.saved()[w.mine]));
+  const acting = F => F.now < 0 ? 'The Admin is acting' : `Acting now: ${esc(F.who[F.now].name)}`;
+  function wait(F) {                                        // who goes before this player's next turn, as far as a player can know
+    const n = F.who.length; if (!n || F.now < 0) return ''; let last = F.who[F.now]; for (let i = 1; i <= n; i++) { const w = F.who[(F.now + i) % n]; if (w.down) continue; if (w.mine) return i === n ? '' : `${esc(w.name)} acts after ${esc(last.name)}.`; last = w; } return '';
+  }
+  function fightFor(x, here, life) {
+    const F = x.fight; if (!F) return ''; const mine = F.who.filter(w => w.mine).map(w => here.find(p => p.id === w.mine)).filter(Boolean), t = myTurn(x), guns = p => p.arms.length ? p.arms.map(g => `${esc(g.name)}${g.left === null || g.left === undefined ? '' : `, <b class="v">${g.left}</b> left`}`).join('<br>') : 'Unarmed';
+    return `<section class="sheet wide fplay${t ? ' mine' : ''}" id="brfight"><div class="fhead"><h2>Fight</h2><p>Round <b class="v">${F.round}</b></p></div><p class="fnow" role="status">${t ? `Your turn: <b>${esc(t.name)}</b>` : acting(F)}</p>${t ? '' : `<p class="dim">${wait(F)}</p>`}
+      <div class="fcols"><ol class="forder">${F.who.map((w, i) => `<li class="${[i === F.now && 'now', w.down && 'out', w.mine && 'you'].filter(Boolean).join(' ')}"${i === F.now ? ' aria-current="true"' : ''}><span>${esc(w.name)}</span>${w.mine ? '<span class="ftag">Yours</span>' : ''}${w.down ? '<span class="warn">Down</span>' : ''}</li>`).join('')}</ol>
+      <div>${mine.length ? mine.map(p => `<article class="fme"><h3>${esc(p.name)}</h3><p>${life(p)}${p.down ? ` <span class="warn">${esc(p.down)}</span>` : ''}</p><p class="dim">${guns(p)}</p><button data-cl="sheet|${p.id}">Open sheet</button></article>`).join('') : '<p class="dim">None of your agents is in this fight.</p>'}</div></div></section>`;
+  }
+  /* on any other page during a fight, one line at the bottom says whose turn it is */
+  const bar = document.createElement('button'); bar.id = 'fbar'; bar.type = 'button'; bar.hidden = true; document.body.append(bar); bar.addEventListener('click', () => { if (bar.dataset.m) { A.enter(bar.dataset.m); turnBar(); } });
+  let rang = '', title = document.title;
+  function turnBar() {
+    const l = me ? inFight() : [], x = l.find(myTurn) || l[0], at = A.theMission(), c = document.documentElement.classList, here = x && at?.id === x.id && c.contains('hq') && !c.contains('lobby'); bar.hidden = !x || here; document.documentElement.classList.toggle('fbarred', !bar.hidden);
+    if (x) { const t = myTurn(x), h = `<span>${t ? `<b>Your turn: ${esc(t.name)}</b>` : acting(x.fight)}</span><span>${esc(x.name)}, round ${x.fight.round}</span>`; bar.dataset.m = x.id; bar.classList.toggle('mine', !!t); if (bar.innerHTML !== h) bar.innerHTML = h; }
+    const t = x && myTurn(x), key = t ? `${x.id}:${x.fight.round}:${x.fight.now}` : ''; if (key && key !== rang) { try { navigator.vibrate?.(200); } catch {} if (document.hidden) document.title = `Your turn: ${t.name}`; } rang = key; if (!key || !document.hidden) document.title = title;
+  }
+  document.addEventListener('click', () => setTimeout(turnBar), true); document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = title; });
   function briefing(x) {
     const mine = A.people().filter(z => !owner(z.id)), here = mine.filter(z => A.onMission(z) === x.id).map(A.facts), free = mine.filter(z => A.onMission(z) !== x.id && z.player !== false && (!x.rules || A.ruleOf(z) === x.rules)), rules = A.missionRules().find(z => z[0] === x.rules)?.[1].replace(/,.*/, ''), st = { go: 'Under way', done: 'Completed', fail: 'Failed', hold: 'On hold' }[x.status] || 'Planning', br = t => esc(t).replace(/\n/g, '<br>');
     const life = p => p.game === 's' ? p.hurts.map(esc).join(', ') || 'Unhurt' : `${p.game === 'n' ? 'Hit points' : 'Life'} <b class="v">${Math.max(0, p.left)}</b> of ${p.max}`, KINDS = ['Person', 'Place', 'Clue', 'Item', 'Event'];
     put('brief', `<section class="sheet wide"><h2 id="brhead">${esc(x.name)}</h2><p>${[st, x.when && esc(x.when), x.place && esc(x.place)].filter(Boolean).join('. ')}.</p><p class="dim">Run by ${esc(x.by)}${rules ? `, using ${rules} rules` : ''}. This page updates by itself when the Admin shares something.</p>${x.notes ? `<h3>Briefing</h3><p>${br(x.notes)}</p>` : ''}</section>
-      <section class="sheet wide"><h2>Your agents</h2>${here.length ? here.map(p => `<article class="hqman${p.down ? ' out' : ''}"><img src="${p.face}" alt=""><div><h4>${esc(p.name)}</h4><p class="dim">${esc(p.rank)}</p><p>${life(p)}${p.down ? ` <span class="warn">${esc(p.down)}</span>` : ''}</p></div><div class="hqdo"><div class="row"><button data-cl="sheet|${p.id}">Open sheet</button><button data-cl="off1|${p.id}">Take off mission</button></div></div></article>`).join('') : '<p>You have no agent on this mission yet.</p>'}
+      ${fightFor(x, here, life)}<section class="sheet wide"><h2>Your agents</h2>${here.length ? here.map(p => `<article class="hqman${p.down ? ' out' : ''}"><img src="${p.face}" alt=""><div><h4>${esc(p.name)}</h4><p class="dim">${esc(p.rank)}</p><p>${life(p)}${p.down ? ` <span class="warn">${esc(p.down)}</span>` : ''}</p></div><div class="hqdo"><div class="row"><button data-cl="sheet|${p.id}">Open sheet</button><button data-cl="off1|${p.id}">Take off mission</button></div></div></article>`).join('') : '<p>You have no agent on this mission yet.</p>'}
       <div class="hqadd">${free.length ? `<div><label for="cl-add">Bring one of your agents</label><select id="cl-add">${free.map(z => `<option value="${z.id}">${esc(A.label(z))}</option>`).join('')}</select></div><button class="main" data-cl="bring">Bring this agent</button>` : ''}<button data-cl="roll"${free.length || here.length ? '' : ' class="main"'}>Roll a new agent for this mission</button></div><p class="dim">The Admin can see and change agents you bring here, such as adding damage or rewards.</p></section>
       ${MAPS.cards(x)}<section class="sheet"><h2>Objectives</h2>${x.goals.length ? `<ul class="brlist">${x.goals.map(g => `<li${g.done ? ' class="met"' : ''}>${esc(g.text)}${g.done ? ' <span class="dim">(done)</span>' : ''}</li>`).join('')}</ul>` : '<p class="dim">None shared yet.</p>'}</section>
       <section class="sheet"><h2>Team</h2>${x.team.length ? x.team.map(p => `<p><b>${esc(p.name)}</b>${p.who ? ` <span class="dim">played by ${esc(p.who)}</span>` : ''}</p>`).join('') : '<p class="dim">Nobody yet.</p>'}</section>
@@ -184,7 +206,7 @@
       <section class="wide brend"><button data-cl="leave">${kick === -1 ? 'Leave for good?' : 'Leave this mission'}</button></section>`); MAPS.after();
   }
   function lobby() {
-    put('lobbyguest', me ? `${briefs.length ? '<h2>Missions you play in</h2><div class="mgrid">' + briefs.map(x => `<button class="mission st-${esc(x.status || 'plan')}${/^[osn]$/.test(A.rulesOf(x)) ? ' ed-' + A.rulesOf(x) : ''}" data-cl="enter|${x.id}"><span class="mname">${esc(x.name)}</span><span class="dim">Run by ${esc(x.by)}${x.place ? ', ' + esc(x.place) : ''}</span><span>${(n => n ? `${n} of your agents ${n === 1 ? 'is' : 'are'} on it.` : 'You have no agent on it yet.')(A.people().filter(z => !owner(z.id) && A.onMission(z) === x.id).length)}</span></button>`).join('') + '</div>' : ''}` : '');
+    put('lobbyguest', me ? `${briefs.length ? '<h2>Missions you play in</h2><div class="mgrid">' + briefs.map(x => `<button class="mission st-${esc(x.status || 'plan')}${/^[osn]$/.test(A.rulesOf(x)) ? ' ed-' + A.rulesOf(x) : ''}" data-cl="enter|${x.id}"><span class="mname">${esc(x.name)}</span>${x.fight ? `<span class="mstat">${myTurn(x) ? 'Fight: your turn' : 'Fight in progress'}</span>` : ''}<span class="dim">Run by ${esc(x.by)}${x.place ? ', ' + esc(x.place) : ''}</span><span>${(n => n ? `${n} of your agents ${n === 1 ? 'is' : 'are'} on it.` : 'You have no agent on it yet.')(A.people().filter(z => !owner(z.id) && A.onMission(z) === x.id).length)}</span></button>`).join('') + '</div>' : ''}` : '');
   }
   const pasted = async (t, ok) => { try { await navigator.clipboard.writeText(t); told = ok; } catch { told = t; } A.draw(); };
   const ACT = {

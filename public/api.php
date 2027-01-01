@@ -192,15 +192,22 @@ function mapsFor($x): array {
     $out[] = ['id' => $t($m->id, 40), 'img' => $m->img, 'v' => coverKey($c), 'name' => $t($m->name ?? '', 100), 'kind' => ($m->kind ?? '') === 'h' ? 'h' : 'm', 'w' => (int) ($m->w ?? 0), 'h' => (int) ($m->h ?? 0), 'pins' => $pins]; } return $out;
 }
 
+/* What a player may see of a fight: the list the Admin's page prepared for players, with the record numbers taken out. Anyone hidden is not in that list,
+   and the Admin's own copy of the fight, with everyone in it, is never sent. */
+function fightFor($x, int $for) {
+  $f = $x->fight ?? null; $p = is_object($f) ? ($f->pub ?? null) : null; if (!is_object($p) || ($p->on ?? false) !== true || in_array($x->status ?? '', ['done', 'fail'], true)) return null; $l = []; $now = -1; $mine = "a.x{$for}_";
+  foreach (array_slice(is_array($p->list ?? null) ? $p->list : [], 0, 300) as $z) { if (!is_object($z) || !is_string($z->ref ?? null) || !is_string($z->name ?? null)) continue; if (is_string($p->now ?? null) && $p->now !== '' && $p->now === $z->ref) $now = count($l); $l[] = ['name' => mb_substr($z->name, 0, 80), 'down' => ($z->down ?? false) === true, 'agent' => ($z->agent ?? false) === true] + (str_starts_with($z->ref, $mine) ? ['mine' => mb_substr(substr($z->ref, strlen($mine)), 0, 64)] : []); }
+  return ['round' => max(1, min(9999, (int) ($f->round ?? 1))), 'now' => $now, 'who' => $l];
+}
 /* ---- all that a player may see of a mission ---- */
-function brief(int $gm, string $mid, $row): array {
+function brief(int $gm, string $mid, $row, int $for): array {
   $x = dec($row->body); $t = fn($v, $n = 4000) => is_string($v) ? mb_substr($v, 0, $n) : ''; $open = fn($l) => array_values(array_filter(is_array($l) ? $l : [], fn($z) => is_object($z) && ($z->open ?? false) === true && is_string($z->id ?? null)));
   $team = []; foreach (q("SELECT d.owner, d.body, u.name AS who FROM docs d JOIN users u ON u.id=d.owner WHERE d.kind='agent' AND ((d.gm=? AND d.mid=?) OR d.owner=?)", $gm, $mid, $gm) as $r) {
     $a = dec($r->body); if ((int) $r->owner === $gm && ($a->mission ?? '') !== $mid || ($a->player ?? true) === false) continue; $team[] = ['name' => $t($a->name ?? '', 80) ?: ($t($a->code ?? '', 80) ?: 'Unnamed agent'), 'who' => (int) $r->owner === $gm ? $t($a->owner ?? '', 60) : $r->who]; }
   usort($team, fn($p, $q) => strcasecmp($p['name'], $q['name'])); $who = one('SELECT name FROM users WHERE id=?', $gm);
   return ['id' => "x{$gm}_{$mid}", 'kind' => 'mission', 'guest' => true, 'admin' => '', 'by' => $who->name, 'name' => $t($x->name ?? '', 80), 'rules' => in_array($x->rules ?? '', ['o', 's', 'n'], true) ? $x->rules : '', 'status' => $t($x->status ?? '', 10), 'when' => $t($x->when ?? '', 80), 'place' => $t($x->place ?? '', 100),
     'notes' => ($x->notesOpen ?? false) === true ? $t($x->notes ?? '', 12000) : '', 'goals' => array_map(fn($g) => ['id' => $t($g->id, 64), 'text' => $t($g->text ?? '', 400), 'done' => ($g->done ?? false) === true, 'open' => true], $open($x->goals ?? [])),
-    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? '', 12000), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x)];
+    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? '', 12000), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x), 'fight' => fightFor($x, $for)];
 }
 
 /* ---- what the page can ask for ---- */
@@ -245,7 +252,7 @@ $do = [
     foreach (q('SELECT d.*, w.name AS who FROM docs d JOIN members m ON m.gm=d.gm AND m.mid=d.mid AND m.user=d.owner JOIN users w ON w.id=d.owner WHERE d.gm=?', $i)->fetchAll() as $r) {
       $id = "x{$r->owner}_{$r->id}"; $ids[] = $id; $new = $r->seen !== $r->body; if ($r->rev <= $since && !$new) continue; $one = ['id' => $id, 'rev' => (int) $r->rev, 'who' => $r->who, 'doc' => dec(forAdmin($r->body, $i, $r->mid))]; $one['doc']->id = $id;
       if ($new) { $one['was'] = $r->seen === null ? null : dec(forAdmin($r->seen, $i, $r->mid)); if ($one['was']) $one['was']->id = $id; q('UPDATE docs SET seen=body WHERE owner=? AND id=?', $r->owner, $r->id); } $docs[] = $one; }
-    $briefs = []; foreach (q("SELECT m.gm, m.mid, d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=?", $i)->fetchAll() as $r) $briefs[] = brief((int) $r->gm, $r->mid, $r);
+    $briefs = []; foreach (q("SELECT m.gm, m.mid, d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=?", $i)->fetchAll() as $r) $briefs[] = brief((int) $r->gm, $r->mid, $r, $i);
     $players = []; foreach (q('SELECT m.mid, u.id, u.name FROM members m JOIN users u ON u.id=m.user WHERE m.gm=? ORDER BY u.name', $i) as $r) $players[$r->mid][] = ['id' => (int) $r->id, 'name' => $r->name];
     $codes = []; foreach (q('SELECT mid, code FROM codes WHERE gm=?', $i) as $r) $codes[$r->mid] = $r->code; $news = q('SELECT mid, text FROM news WHERE gm=?', $i)->fetchAll(); if ($news) q('DELETE FROM news WHERE gm=?', $i);
     return ['rev' => nowRev(), 'me' => card($u), 'docs' => $docs, 'ids' => $ids, 'briefs' => $briefs, 'players' => (object) $players, 'codes' => (object) $codes, 'news' => $news];
