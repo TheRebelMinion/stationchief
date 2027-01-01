@@ -12,13 +12,17 @@
   const LONG = { o: { 'physical strength': 'ps', strength: 'ps', charm: 'ch', willpower: 'wi', courage: 'co', knowledge: 'kn', coordination: 'cd', offense: 'offense', deception: 'deception', evasion: 'evasion', deactivation: 'deactivation', 'hand-to-hand': 'hth', wrestling: 'wrestling', surprise: 'surprise', 'life level': 'life' }, s: { strength: 'str', intelligence: 'int', reflexes: 'ref', willpower: 'wil', constitution: 'con', movement: 'mov', dexterity: 'dex' } };
   const tidyName = t => clean(t).replace(/^[*\u2022\u2013\u2014.,:;\s-]+/, '').replace(/^\(\d+\)\s*/, '').replace(/\s+[MF]$/, '').replace(/[\s:,.\u2013\u2014*-]+$/, '').slice(0, 60);
   const split = t => { const m = /^(.{2,}?)\s*\(([^)]{2,60})\)$/.exec(t); return m ? { name: m[1], title: m[2] } : { name: t, title: '' }; };
-  const person = (game, name, sc, more) => { const q = split(tidyName(name)); return { game, name: q.name, title: q.title, sc, skills: '', adv: '', dis: '', bio: '', ...more }; };
+  const person = (game, name, sc, more) => { const set = /^(.{3,40}?) \((\d{1,2})\)$/.exec(String(name).trim()); if (set && game !== 'n') { name = set[1]; more = { count: Math.min(20, +set[2]), ...more }; } const q = split(tidyName(name)); return { game, name: q.name, title: q.title, sc, skills: '', adv: '', dis: '', bio: '', ...more }; };
 
   /* the name of someone whose scores stand alone under a paragraph about them */
   function nameAbove(lines, at, floor) {
     for (let i = at - 1, n = 0; i >= Math.max(0, floor) && n < 40; i--) {
       const l = lines[i].trim(); if (!l) continue; n++;
       let m = /\bAGENT[:;.]\s*(.+?)(?=\s+(?:CODE|SEX|HANDED|BUREAU)\b|$)/i.exec(l); if (m) return m[1]; m = /^Name(?:\/Code Name)?\s*[\u2013\u2014:-]+\s*(.+?)(?=\s+Origin\b|$)/i.exec(l); if (m) return m[1];
+      m = /^([A-Z][a-z]+(?: [A-Za-z]+){0,3} \(\d{1,2}\))\s*:/.exec(l); if (m) return m[1];
+      const NOT = /^(The|This|That|These|If|When|While|After|Before|At|In|On|As|Any|All|Each|Once|Both|There|He|She|They|It|No|Supporting|Begin|End|Skills|Native|Race|Sex|Nationality|Full|Half|Basic|Advantages|Disadvantages)\b/, W = "[A-Z][\\w'\u2019-]+", N2 = `((?:(?:Lt|Dr|Col|Capt|Gen|Sgt|Mr|Mrs|Ms|Maj|Lord|Lady)\\.?\\s+)?${W}(?: [\u201c"][^\u201d"]{2,26}[\u201d"])?(?: ${W}){1,2})`;
+      m = n < 5 && !NOT.test(l) && new RegExp(`^${N2}(\\s*\\([^)]{2,60}\\))?:?$`).exec(l); if (m && !/\b(Cast|Rules|Section|Information|Notes?|Map|Chart|Level|Room)\b/.test(m[1])) return m[1] + (m[2] || '');      // the name on a line of its own
+      m = !NOT.test(l) && new RegExp(`^${N2},? (?:is|was|has|had|works?|worked|can|likes?|lives?|grew|and (?:his|her))\\b`).exec(l); if (m) return m[1];                                                    // "Bambi Capucina is a ..."
       m = /^((?:(?:Lt|Dr|Col|Capt|Gen|Sgt|Mr|Mrs|Ms|Maj)\.\s+)?[A-Z][\w'\u2019-]+(?:,? [A-Z][\w.'\u2019-]*){0,3}(?:\s*\([^)]{2,70}\))?):(?:\s|$)/.exec(l + (/\([^)]*$/.test(l) ? ' ' + (lines[i + 1] || '').trim() : ''));
       if (m && /,|\(|^(?:Lt|Dr|Col|Capt|Gen|Sgt|Mr|Mrs|Ms|Maj)\./.test(m[1]) && !/^(Skills|Advantages|Disadvantages|Psychology|Sex|Race|Age|Nationality|Native Language|Languages?|Equipment|HANDED|SEX|CODE|BUREAU|HT|COUNTRY|GLASSES|LANGUAGES|Tags|Luck Points|Code Name|Areas|Note|If|The|What|When|At|In)\b/.test(m[1]) && !/know/.test(l.slice(0, 20))) return m[1];
     } return '';
@@ -38,16 +42,16 @@
   function table(text, game, from) {                       // a row of score names, with the numbers under it
     const lines = text.split('\n'), out = [], code = CODE[game], need = game === 's' ? 5 : 6; let floor = 0;
     for (let i = 0; i < lines.length; i++) {
-      const w = lines[i].replace(/[|*.:,]/g, ' ').trim().split(/\s+/).map(z => z.toUpperCase()), first = w.indexOf(game === 's' ? 'STR' : 'PS'); if (first < 0) continue;
+      const w = lines[i].replace(/[|*.:,]/g, ' ').trim().split(/\s+/).map(z => z.toUpperCase().replace(/^(CODE|NAME)(?=PS$)/, '')).flatMap(z => z in code || z.length > 6 ? [z] : ((z) => { const cutUp = t => { if (!t) return []; for (let n = Math.min(3, t.length); n > 0; n--) if (t.slice(0, n) in code) { const rest = cutUp(t.slice(n)); if (rest) return [t.slice(0, n), ...rest]; } return null; }, l = z.length > 2 && (cutUp(z) || cutUp(z.slice(0, -1)) || z.length > 4 && cutUp(z.slice(0, -2))); return l && l.length > 1 && l.every(q => q.length > 1) ? l : [z]; })(z)), first = w.indexOf(game === 's' ? 'STR' : 'PS'); if (first < 0) continue;
       let cols = [], miss = 0; for (const z of w.slice(first)) { if (z in code) { cols.push(code[z]); miss = 0; } else if (/^\d+$/.test(z) || ++miss > 1) break; else cols.push(null); } while (cols.length && cols[cols.length - 1] === null) cols.pop();
       if (cols.filter(Boolean).length < need) continue;
-      const got = []; let bad = 0, j = i;
+      const got = [], rooms = /\blocations?\b/i.test(lines.slice(Math.max(0, i - 4), i + 1).join(' ')); let bad = 0, j = i;      // some charts end each row with the room the person is in
       const take = (l, k) => { const run = /(?:^|\s)((?:[*]?\d{1,24}[*,.]?(?:\s+|$)){2,}.*)$/.exec(l.replace(/\|/g, ' ')), v = run ? nums(run[1]) : []; if (v.length < need && !(run && game === 'o' && run[1].replace(/\D/g, '').length >= 14)) return false; let sc = {}; let n = 0; cols.forEach((c, q) => { if (c && v[q] !== undefined) { sc[c] = v[q]; } if (v[q] !== undefined) n++; }); let short = n < cols.length; if (cols.some(c => c && !FIRST[game].includes(c)) && (short || cols.some(c => c && !near(c, sc[c], sc)))) { const fix = unglue(cols, run[1].match(/\d+/g), 3); if (fix) { sc = fix; short = false; } } if (!FIRST[game].every(c => c in sc)) return false;
-        got.push({ name: l.slice(0, run.index), sc, line: k, short }); return true; };
+        got.push({ name: l.slice(0, run.index), sc, line: k, short, at: rooms && (/(?:^|[\s\u2014-])(\d{1,3}[a-z]?)(?:\/\d{1,3}[a-z]?)?\s+(?:\d{1,3}[a-z]?(?:\/\d{1,3})?|[A-Z])$/.exec(l.trim()) || [])[1] }); return true; };
       const rest = lines[i].replace(/[|*]/g, ' ').match(/(?:\s\d{1,4}){5,}.*$/); if (rest) take(rest[0], i);
       for (j = i + 1; j < lines.length && bad < 4; j++) { const l = lines[j]; if (!l.trim()) continue; if (/\bPS\b.*\bCH\b|\bSTR\b.*\b(INT|REF)\b/i.test(l)) break; if (take(l, j)) { bad = 0; if (!tidyName(got[got.length - 1].name)) { j++; break; } } else bad++; }
       const end = got.length ? got[got.length - 1].line : i;
-      for (const z of got) { let name = tidyName(z.name), p; if (!/[A-Za-z]{2}|[A-Z]\d/.test(name) || /:/.test(name) || name.split(' ').length > 6) name = nameAbove(lines, i, floor) || from || ''; p = person(game, name, z.sc, { short: z.short }); if (got.length === 1 && !tidyName(z.name)) extras(p, lines.slice(end + 1, end + 45).join('\n')); out.push(p); }
+      for (const z of got) { let name = tidyName(z.name), p; if (!/[A-Za-z]{2}|[A-Z]\d/.test(name) || /:/.test(name) || /^(right|left|male|female)$/i.test(name) || name.split(' ').length > 6) name = nameAbove(lines, i, floor) || from || ''; p = person(game, name, z.sc, { short: z.short, ...(z.at ? { at: z.at } : {}) }); if (got.length === 1 && !tidyName(z.name)) extras(p, lines.slice(end + 1, end + 45).join('\n')); out.push(p); }
       if (got.length) { floor = end + 1; i = end; }
     } return out;
   }
@@ -70,7 +74,7 @@
       if (!/[a-z]{2}/i.test(name)) { const a = up[up.length - 1], b = up[up.length - 2]; const near = up.slice(-10).reverse().filter(z => !SKIP.test(z)), loud = near.find(shout), calm = near.find(lone); if (shout(a) && !SKIP.test(a)) name = /^[\u201c"\u2018']/.test(a) && shout(b) ? `${b} ${a}` : a; else if (loud) name = loud; else if (calm && near.indexOf(calm) < 2) name = calm; else name = from || ''; }
       const many = /^\((\d+)\)\s*/.exec(name) || /\((\d+)\)\s*$/.exec(name); if (many) { n = Math.min(20, +many[1]); name = name.replace(many[0], ' ').trim(); } if (name === name.toUpperCase()) name = name.toLowerCase().replace(/(^|[\s(\u201c"'-])([a-z])/g, (z, a, b) => a + b.toUpperCase());
       name = name.charAt(0).toUpperCase() + name.slice(1);
-      const sk = [...bit.matchAll(/specialized skill:?\s*d(4|6|8|10|12)\s*\n?\s*([A-Z][^\n]*)/gi)].map(m => `${m[2].replace(/\s{2,}.*$/, '').trim()} d${m[1]}`), lang = /Languages?:?\s+([^\n]*(?:\n[^\n:]*d\d+[^\n:]*)?)/.exec(bit), arms = /(?:^|\n)\s*(Weapons?|Equipment|Assets):?\s+([^\n]+)/.exec(bit), armor = /\bType (III-A|II-A|IV|III|II|I)\b(?=[^\n]{0,12}\b(?:armor|vest)|\))/i.exec(bit);
+      const sk = [...[...bit.matchAll(/specialized skill:?\s*d(4|6|8|10|12)\s*\n?\s*([A-Z][^\n]*)/gi)].map(m => `${m[2].replace(/\s{2,}.*$/, '').trim()} d${m[1]}`), ...[...bit.matchAll(/specialized skill:?\s*([A-Z][^\n]*?)\s*d(4|6|8|10|12)\b/gi)].map(m => `${m[1].trim()} d${m[2]}`)], lang = /Languages?:?\s+([^\n]*(?:\n[^\n:]*d\d+[^\n:]*)?)/.exec(bit), arms = /(?:^|\n)\s*(Weapons?|Equipment|Assets):?\s+([^\n]+)/.exec(bit), armor = /\bType (III-A|II-A|IV|III|II|I)\b(?=[^\n]{0,12}\b(?:armor|vest)|\))/i.exec(bit);
       const p = person('n', name, sc, { skills: sk.join(', '), bio: [lang && 'Languages: ' + clean(lang[1]), arms && arms[1] + ': ' + clean(arms[2])].filter(Boolean).join('. '), count: n }); if (armor) { const k = Object.keys(N.ARMOR).find(z => z.toLowerCase() === 'type ' + armor[1].toLowerCase()); if (k) p.armor = k; } out.push(p); floor = at + 20;
     }); return out;
   }
