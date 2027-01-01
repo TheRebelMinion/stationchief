@@ -19,7 +19,9 @@
     const k = title.toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim(); title = SHORT[k] || cap(title.replace(/\.$/, '').replace(/\basst\./i, 'assistant')); if (name.length > 3 && name === name.toUpperCase()) name = name.toLowerCase().replace(/(^|[\s(\u201c"'/-])(\p{L})/gu, (z, a, b) => a + b.toUpperCase()); return { ...p, name: name.trim(), title };
   }
   /* sections: [{ title, text, kind, page }] */
-  function people(list, q) {
+  /* tables are read as plain rows here */
+  const flatRows = list => list.map(z => z.text?.includes('|') ? { ...z, text: z.text.replace(/^\|(.*)\|$/gm, (m, a) => a.split('|').map(c => c.trim()).filter(c => c && c !== '-').join(' ').replace(/(\d)\?/g, '$1')) } : z);
+  function people(list, q) { list = flatRows(list);
     const out = [], seen = new Map(), whole = list.map(z => z.text).join('\n'), called = c => { const m = new RegExp(`((?:\\p{Lu}[\\p{L}'\u2019-]+\\s){0,2}\\p{Lu}[\\p{L}'\u2019-]{2,})(?:,[^.()\\n]{2,30})?\\s*\\(${c}\\b`, 'u').exec(whole); return m ? m[1].replace(/^(The|At|And|In|When|If|While|But) /, '') : ''; };      // a chart may list people by a code, such as N9, that the text explains: "Georg (N9)"
     for (const z of list) {
       const text = z.text, got = C.read(text, q, z.title), ready = /(pre-?(rolled|generated)|tournament|player|sample) ?(agents?|characters?|operatives?)|ready-made agents/i.test(z.title) && !/non-? ?player/i.test(z.title), lines = text.split('\n'), row = n => lines.findIndex(l => l.includes(n) && (l.slice(l.indexOf(n) + n.length).match(/\b\d{1,3}\b/g) || []).length > 4), crowd = got.filter(r => r.name && row(r.name) >= 0).length > 3;
@@ -35,7 +37,7 @@
     const off = e => e.odd.some(o => /^(movement|dexterity)$/.test(o)); if (q === 's' && out.length > 3 && out.filter(off).length > out.length * .35) for (const e of out) e.odd = e.odd.filter(o => !/^(movement|dexterity)$/.test(o)); return out;
   }
   /* "two guards", "four Iranian commandos", "guards (3)" */
-  function mentions(list, q, known = []) {
+  function mentions(list, q, known = []) { list = flatRows(list);
     const num = '(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a pair of|a dozen)', re = new RegExp(`\\b${num}\\s+((?:(?!of\\b|the\\b|and\\b|or\\b|to\\b)[\\p{L}-]+\\s+){0,2})(${ALL})\\b|\\b((?:[\\p{L}-]+\\s+)?)(${ALL})\\s*\\((\\d{1,2})\\)`, 'giu'), out = [], names = known.map(p => plain(p.name));
     for (const z of list) { if (/^(skip|brief)$/.test(z.kind)) continue; const t = z.text.replace(/\s+/g, ' ').replace(/\[(Read aloud|End)\]/g, ''); for (const m of t.matchAll(re)) {
       const word = m[3] || m[5], lead = (m[2] || m[4] || '').trim(), before = t.slice(Math.max(0, m.index - 12), m.index), n = m[6] ? +m[6] : COUNT[m[1].toLowerCase().replace(/^a | of$/g, '')] || +m[1]; if (!n || n > 30 || /[\d$:.-]\s?$|\b(page|level|room|of the|every|each|generic)\s$/i.test(before) || /^\s?(%|per|to)\b/.test(t.slice(m.index + m[0].length))) continue;
