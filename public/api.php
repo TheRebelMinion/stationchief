@@ -185,8 +185,8 @@ function coverKey(array $covers): string { return $covers ? substr(hash('sha256'
 function sendImage(string $file, string $type): void { header('Content-Type: ' . $type); header('Content-Length: ' . filesize($file)); header('Cache-Control: private, max-age=86400'); header("Content-Security-Policy: default-src 'none'; sandbox"); header('Content-Disposition: inline'); readfile($file); exit; }
 function image(): void {
   $u = me(); $id = $_GET['i'] ?? ''; if (!is_string($id) || !preg_match('/^[0-9a-f]{32}$/', $id)) stop('Not found.', 404); $r = one('SELECT * FROM images WHERE id=?', $id); $f = imgFile($id); if (!$r || !is_file($f)) stop('Not found.', 404);
-  if ((int) $r->owner === (int) $u->id) sendImage($f, $r->type);
-  foreach (q("SELECT d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=? AND m.gm=?", $u->id, $r->owner)->fetchAll() as $d) foreach (mapsOf(dec($d->body)) as $m) {
+  $own = (int) $r->owner === (int) $u->id; $as = $_GET['as'] ?? ''; if ($own && $as === '') sendImage($f, $r->type);      // as: the owner asks for it the way players of that mission get it
+  foreach (($own ? q("SELECT body FROM docs WHERE owner=? AND id=? AND kind='mission'", $u->id, is_string($as) ? $as : '') : q("SELECT d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=? AND m.gm=?", $u->id, $r->owner))->fetchAll() as $d) foreach (mapsOf(dec($d->body)) as $m) {
     if ($m->img !== $id || ($m->open ?? false) !== true) continue; $c = coversOf($m); $s = patchesOf($m); if ($c === null || $s === null) continue; if (!$c && !$s) sendImage($f, $r->type);
     if (!function_exists('imagecreatefromstring')) continue; $cut = $f . '.' . coverKey([...$s, ...$c, ...($fill = fillsOf($m))]) . '.jpg';
     if (!is_file($cut)) { @ini_set('memory_limit', '512M'); $g = @imagecreatefromstring((string) file_get_contents($f)); if (!$g) continue; $w = imagesx($g); $h = imagesy($g); $flat = imagecreatetruecolor($w, $h); imagefill($flat, 0, 0, imagecolorallocate($flat, 255, 255, 255)); imagecopy($flat, $g, 0, 0, 0, 0, $w, $h); $ink = imagecolorallocate($flat, 28, 32, 36);
@@ -329,6 +329,8 @@ $do = [
     tell($own, $gm); if ($gm && (!$r || $moved)) tell(...membersOf((int) $gm, $mid)); if ($kind === 'mission') tell(...membersOf($own, $id)); elseif ($kind === 'agent' && !$theirs && isId($d->mission ?? null)) tell(...membersOf($own, $d->mission));
     $back = ['rev' => $rev]; if ($r && (int) ($in->base ?? 0) !== (int) $r->rev && !($theirs && $gm === null)) { $x = $theirs ? dec(forAdmin($body, $i, (string) $mid)) : $d; if ($theirs) $x->id = "x{$own}_{$id}"; $back['doc'] = $x; } return $back;
   },
+  /* the Admin looks at a mission the way a player does: put together by the same brief() that players get */
+  'preview' => function ($in) { $u = me(); $i = is_string($in->mission ?? null) ? $in->mission : ''; $r = one("SELECT body FROM docs WHERE owner=? AND id=? AND kind='mission'", $u->id, $i); if (!$r) stop('That mission is not saved in your account yet. Try again in a moment.', 404); return ['brief' => brief((int) $u->id, $i, $r, 0)]; },
   'del' => function ($in) {
     $u = me(); $i = (int) $u->id; $id = $in->id ?? null; if (!isId($id) || split($id)[0]) stop('Only its player can delete that agent.', 403); $r = one('SELECT * FROM docs WHERE owner=? AND id=?', $i, $id); if (!$r) return ['rev' => nowRev()];
     if ($r->kind === 'mission') { foreach (mapsOf(dec($r->body)) as $g) if (one('SELECT 1 FROM images WHERE id=? AND owner=?', $g->img, $i)) dropImage($g->img); foreach (membersOf($i, $id) as $p) tell($p); q('DELETE FROM members WHERE gm=? AND mid=?', $i, $id); q('DELETE FROM codes WHERE gm=? AND mid=?', $i, $id); q('UPDATE docs SET gm=NULL, mid=NULL, seen=NULL WHERE gm=? AND mid=?', $i, $id); }

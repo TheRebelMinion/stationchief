@@ -2,8 +2,8 @@
    and covers parts players have not found. What players may see is decided by the server (api.php); this page shows what it was sent. */
 (() => {
   const A = APP, $ = i => document.getElementById(i), { esc, put } = A, uid = () => Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), r4 = n => Math.round(Math.min(1, Math.max(0, n)) * 1e4) / 1e4, MOST = 2600, ROOM = 2900000;
-  const list = x => Array.isArray(x?.maps) ? x.maps.filter(m => m && typeof m === 'object' && /^[0-9a-f]{32}$/.test(m.img)) : [], here = () => A.theMission(), one = id => list(here()).find(m => m.id === id), guest = () => !!here()?.guest;
-  const url = m => `api.php?a=img&i=${m.img}${m.v ? '&v=' + encodeURIComponent(m.v) : ''}`, WORD = { m: 'Map', h: 'Handout' };
+  const list = x => Array.isArray(x?.maps) ? x.maps.filter(m => m && typeof m === 'object' && /^[0-9a-f]{32}$/.test(m.img)) : [], here = () => CLOUD.peeking()?.b || A.theMission(), one = id => list(here()).find(m => m.id === id), guest = () => !!here()?.guest;
+  const url = m => `api.php?a=img&i=${m.img}${m.v ? '&v=' + encodeURIComponent(m.v) : ''}${(p => p ? '&as=' + encodeURIComponent(p.id) : '')(m.v && CLOUD.peeking())}`, WORD = { m: 'Map', h: 'Handout' };
   let told = '', busy = false, sure = '';
   const keep = () => { A.keep(here()); A.draw(); }, say = t => { told = t; A.draw(); };
 
@@ -11,7 +11,7 @@
   const thumb = m => `<button class="mapthumb" data-mp="open|${esc(m.id)}" aria-label="Open ${esc(m.name)}"><img src="${url(m)}" alt="" loading="lazy" width="${+m.w || 4}" height="${+m.h || 3}"></button>`;
   function draw(x) {
     put('hq-maps', `<p class="dim">Add pictures or pages from a PDF. Players see one only after you tick \u201cPlayers can see it.\u201d</p>${list(x).length ? `<div class="mapgrid">${list(x).map(m => `<article>${thumb(m)}<div class="mapinfo"><input id="mp-n-${esc(m.id)}" data-mpf="name|${esc(m.id)}" aria-label="Name" maxlength="100" value="${esc(m.name)}"><label class="chk"><input type="checkbox" id="mp-o-${esc(m.id)}" data-mpf="open|${esc(m.id)}" ${m.open === true ? 'checked' : ''}><span>Players can see it</span></label><p class="dim">${[WORD[m.kind] || 'Map', (n => n ? `${n} ${n === 1 ? 'pin' : 'pins'}` : '')((m.pins || []).length), (m.covers || []).length ? 'partly covered' : '', (n => n ? `${n} hidden ${n === 1 ? 'patch' : 'patches'}` : '')(list2(m.patches).filter(z => z.found !== true).length)].filter(Boolean).join(', ')}</p><div class="row"><button data-mp="open|${esc(m.id)}">Open</button><button data-mp="drop|${esc(m.id)}">${sure === m.id ? 'Delete for good?' : 'Delete'}</button></div></div></article>`).join('')}</div>` : ''}
-      <div class="row"><button class="main" data-mp="add"${busy ? ' disabled' : ''}>Add images or a PDF</button></div><p role="status">${esc(told)}</p>`); if ($('mapd').open) paint();
+      <div class="row"><button class="main" data-mp="add"${busy ? ' disabled' : ''}>Add images or a PDF</button>${list(x).length ? '<button data-cl="peek">See it as players do</button>' : ''}</div><p role="status">${esc(told)}</p>`); if ($('mapd').open) paint();
   }
   const cards = x => list(x).length ? `<section class="sheet wide"><h2>Maps and handouts</h2><div class="mapgrid">${list(x).map(m => `<article>${thumb(m)}<div class="mapinfo"><b>${esc(m.name)}</b><p class="dim">${WORD[m.kind] || 'Map'}</p></div></article>`).join('')}</div></section>` : '';
   const after = () => { if ($('mapd').open) paint(); };
@@ -98,7 +98,7 @@
   const fills = (k, on) => `<div class="row thick" role="group" aria-label="Fill">${FILL.map(([f, t]) => `<button data-mv="${k}|${f}" aria-pressed="${on === f}">${t}</button>`).join('')}</div>`;
   const swatches = (k, on) => `<div class="swatches" role="radiogroup" aria-label="Color">${Object.entries(HUE).map(([c, [t, v]]) => `<button data-mv="${k}|${c}" role="radio" aria-checked="${on === c}" aria-label="${t}" title="${t}" style="--c:${v}"></button>`).join('')}</div>`;
   const ICON = { wave: '<path d="M3 14c3-9 6-9 7-4s4 5 7-4"/>', line: '<path d="M3 16 17 4"/>', arrow: '<path d="M3 16 17 4M9 4h8v8"/>', rub: '<path d="m4 12 7-8 6 5-7 8H7z"/><path d="m8 8 6 5"/>', box: '<rect x="3" y="4" width="14" height="12"/>', round: '<ellipse cx="10" cy="10" rx="7.5" ry="6"/>', draw: '<path d="M4 13c-3-6 3-10 7-8s7 1 6 6-5 3-7 5-5 0-6-3z"/>', path: '<path d="M3 16V5h8v5h6v6z"/>' };
-  function open(id) { V = { id, z: 1, x: 0, y: 0, tool: 'move', sel: '', who: 'n' }; drop2(); $('mapd').showModal(); $('mapd').classList.toggle('guest', guest()); $('mapimg').removeAttribute('src'); paint(true); $('mapd').focus(); }
+  function open(id) { V = { id, z: 1, x: 0, y: 0, tool: 'move', sel: '', who: 'n' }; drop2(); $('mapd').showModal(); $('mapimg').removeAttribute('src'); paint(true); $('mapd').focus(); }
   const box = () => $('mapstage').getBoundingClientRect();
   function place() { const m = one(V.id); if (!m) return; const b = box(), w = +m.w || 4, h = +m.h || 3, k = Math.min(b.width / w, b.height / h); V.w = w * k * V.z; V.h = h * k * V.z; const far = (v, s, t) => s <= t ? (t - s) / 2 : Math.min(0, Math.max(t - s, v)); V.x = far(V.x, V.w, b.width); V.y = far(V.y, V.h, b.height); const s = $('mapsheet').style; s.width = V.w + 'px'; s.height = V.h + 'px'; s.transform = `translate(${V.x}px,${V.y}px)`; }
   function zoom(to, cx, cy) { const b = box(); cx ??= b.width / 2; cy ??= b.height / 2; const z = Math.min(12, Math.max(1, to)), k = z / V.z; V.x = cx - (cx - V.x) * k; V.y = cy - (cy - V.y) * k; V.z = z; place(); }
@@ -107,7 +107,7 @@
   let hold = false;
   function paint(first) {
     if (!V || hold) return; const m = one(V.id); if (!m) { $('mapd').close(); return; } const g = guest(), pins = Array.isArray(m.pins) ? m.pins : [], covers = list2(m.covers), patches = list2(m.patches), drawn = inks(m), u = url(m), im = $('mapimg'); if (im.getAttribute('src') !== u) { im.src = u; im.alt = m.name; }
-    $('mapname').textContent = m.name;
+    $('mapd').classList.toggle('guest', g); const pk = CLOUD.peeking(), b2 = $('mappeek'); b2.hidden = g && pk?.from !== 'map'; b2.textContent = pk ? 'Back to my view' : 'See it as players do'; $('mapname').textContent = pk ? `${m.name}, as players see it` : m.name;
     put('mappins', fillArt(m, g) + (g ? '' : patchArt(patches) + veil(covers)) + inkArt(m, g) + (g ? '' : patchTags(patches)) + pins.map(p => { const l = g ? { name: p.label } : live(p); return `<button class="pin k${esc(p.kind || 'n')}${l.down ? ' down' : ''}${V.sel === p.id ? ' sel' : ''}${!g && p.open !== true ? ' hush' : ''}" data-pin="${esc(p.id)}" style="left:${p.x * 100}%;top:${p.y * 100}%"><i></i><span>${esc(l.name)}</span></button>`; }).join(''));
     if (!g) {
       const { team, crews } = people(), [sort, sel] = chosen(m), opt = (v, t) => `<option value="${esc(v)}"${V.who === v ? ' selected' : ''}>${esc(t)}</option>`, used = new Set(pins.map(p => p.ref));
@@ -156,6 +156,7 @@
     tool: k => { V.tool = k; if (k === 'patch') shape = 'box'; V.sel = ''; drop2(); $('mapsay').textContent = ''; paint(); }, shape: k => { shape = k; drop2(); paint(); }, finish, unpoint: () => { V.pts.pop(); if (V.pts.length) sketch(V.pts); else drop2(); paint(); }, undo: () => { const m = one(V.id); [m.covers, m.patches, m.ink] = JSON.parse(V.past.pop()); V.sel = ''; keep(); }, pick: i => { V.sel = i; paint(); }, done: () => { V.sel = ''; paint(); }, unpin: () => { const m = one(V.id), [k] = chosen(m); if (!k) return; snap(m); m[k] = m[k].filter(p => p.id !== V.sel); V.sel = ''; keep(); },
     pen: k => { INK.kind = k; V.sel = ''; paint(); }, patchhue: c => { patchHue = c; paint(); }, inkhue: c => { INK.c = c; V.sel = ''; paint(); }, thick: w => { INK.w = +w; V.sel = ''; paint(); }, recolor: c => { const m = one(V.id), z = chosen(m)[1]; if (!z) return; snap(m); z.c = c; keep(); }, rethick: w => { const m = one(V.id), z = chosen(m)[1]; if (!z) return; snap(m); z.w = +w; keep(); },
     fill: f => { INK.f = +f; V.sel = ''; paint(); }, refill: f => { const m = one(V.id), z = chosen(m)[1]; if (!z) return; snap(m); z.f = +f; keep(); },
+    peek: async () => { if (CLOUD.peeking()) { CLOUD.unpeek(); return; } const i = V.id, no = 'Players cannot see this map yet. Tick \u201cPlayers can see it\u201d first.'; drop2(); V.sel = ''; if (one(i).open !== true) { $('mapsay').textContent = no; paint(); return; } $('mapsay').textContent = ''; await CLOUD.peekAt('map'); if (V?.id !== i) CLOUD.unpeek(); else if (!one(i)) { CLOUD.unpeek(); open(i); $('mapsay').textContent = no; } },
     wipe: () => { V.sel = ''; change(one(V.id), [], 'ink'); }, inkall: v => { const m = one(V.id); snap(m); for (const z of inks(m)) z.open = !!v; keep(); },
     found: i => { const m = one(V.id), p = list2(m.patches).find(z => z.id === i); if (!p) return; snap(m); p.found = p.found !== true; OPLOG.note(here().id, 'change', p.found ? `The players found \u201c${p.name}\u201d on ${m.name}.` : `\u201c${p.name}\u201d on ${m.name} is hidden from the players again.`); keep(); }, turn,
     all: () => { drop2(); V.tool = 'clear'; change(one(V.id), [{ x: 0, y: 0, w: 1, h: 1 }]); }, none: () => { drop2(); change(one(V.id), []); }, in: () => zoom(V.z * 1.5), out: () => zoom(V.z / 1.5), fit: () => { V.z = 1; place(); }, shut: () => $('mapd').close(),
@@ -165,7 +166,7 @@
     drop: id => { if (sure !== id) { sure = id; A.draw(); return; } sure = ''; const x = here(), m = one(id); x.maps = x.maps.filter(z => z !== m); keep(); A.flush().then(() => fetch('api.php?a=dropimage', { method: 'POST', credentials: 'same-origin', headers: { 'X-Station-Chief': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ img: m.img }) })); },
   };
   document.addEventListener('click', e => {
-    const b = e.target.closest?.('[data-mp],[data-mv]'); if (!b) return; e.stopImmediatePropagation(); const [k, ...r] = (b.dataset.mp || b.dataset.mv).split('|'); if (k !== 'drop' && sure) { sure = ''; } if (!b.dataset.mp || k !== 'add') told = ''; Promise.resolve((b.dataset.mp ? MP : MV)[k](...r)).catch(x => { console.error(x); say(x.say || 'That did not work. Try again.'); });
+    const b = e.target.closest?.('[data-mp],[data-mv]'); if (!b) return; e.stopImmediatePropagation(); const [k, ...r] = (b.dataset.mp || b.dataset.mv).split('|'); if (k !== 'drop' && sure) { sure = ''; } if (!b.dataset.mp || k !== 'add') told = ''; Promise.resolve((b.dataset.mp ? MP : MV)[k](...r)).catch(x => { console.error(x); say(x.say || 'That did not work. Try again.'); if (V) $('mapsay').textContent = x.say || 'That did not work. Try again.'; });
     if (b.dataset.mv && !document.activeElement?.isConnected) stage.focus({ preventScroll: true });
   }, true);
   const share = (m, v) => { m.open = v; OPLOG.note(here().id, 'change', v ? `The players were shown ${m.name}.` : `${m.name} is hidden from the players again.`); };
@@ -178,6 +179,6 @@
   }, true);
   $('pdfgo').addEventListener('click', () => gather().catch(e => { console.error(e); busy = false; say('Those pages could not be added.'); shutPdf(); })); $('pdfno').addEventListener('click', () => $('pdfd').close()); $('pdfd').addEventListener('close', () => { if (!busy && $('pdfgrid').innerHTML && !$('pdfd').open) setTimeout(() => { if (!busy) shutPdf(); }); });
   $('mapd').addEventListener('cancel', e => { if (V?.pts) { e.preventDefault(); drop2(); paint(); } });
-  $('mapd').addEventListener('close', () => { drop2(); V = null; D = null; hold = false; down.clear(); $('mapsay').textContent = ''; });
+  $('mapd').addEventListener('close', () => { drop2(); V = null; D = null; hold = false; down.clear(); $('mapsay').textContent = ''; if (CLOUD.peeking()?.from === 'map') CLOUD.unpeek(); });
   window.MAPS = { store, canvas, open, draw, cards, after, any: () => A.allMissions().some(m => !m.guest && list(m).length), _: { minus } };
 })();
