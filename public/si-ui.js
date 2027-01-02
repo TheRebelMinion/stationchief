@@ -20,6 +20,7 @@
 
   function draw() {
     const a = A.agent(), x = s(), t = S.attrs(x), W = S.warnings(x), b = S.start(x), left = S.spare(x) - Object.values(x.add).reduce((n, v) => n + v, 0);
+    SICHECK.draw(a, x, t);
     /* description */
     put('si-body', `<div class="grid">${A.sel('sex', 'Sex', a.sex, [['m', 'Male'], ['f', 'Female']])}${A.sel('hand', 'Handedness', a.hand, ['Right', 'Left', ...(a.hand === 'Ambidextrous' || S.has(x, 'Ambidexterity') ? ['Ambidextrous'] : [])].map(n => [n, n]))}${f('age', 'Age, 21\u201339 to start', x.age, 'int:15:99')}${f('height', 'Height', x.height)}${f('weight', 'Weight', x.weight)}${f('hair', 'Hair', x.hair)}${f('eyes', 'Eyes', x.eyes)}${f('native', 'Native language', x.native)}</div>
       <h3>Psychological profile</h3><div class="grid">${S.PROFILE.map(n => pick('profile.' + n, n, x.profile[n] || '', [['', 'Not set'], ...S.DEGREE.map(z => [z, z])])).join('')}</div><div class="grid" style="margin-top:12px">${f('tags', 'Tags, such as chain smoking', x.tags)}${f('voice', 'Voice and accent', x.voice)}</div>`);

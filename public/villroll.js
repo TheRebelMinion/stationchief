@@ -102,5 +102,5 @@
     if (part === 'face') out.face = faceFor(was);
     return out;
   }
-  g.VROLL = { roll, KINDS, HOW, hairOf, _: { KIT, CAR, BLADE } }; if (typeof module !== 'undefined') module.exports = g.VROLL;
+  g.VROLL = { roll, KINDS, HOW, hairOf, _: { KIT, CAR, BLADE, PLACES } }; if (typeof module !== 'undefined') module.exports = g.VROLL;
 })();
