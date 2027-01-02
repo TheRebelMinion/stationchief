@@ -30,9 +30,9 @@
   const lifeText = p => p.left === null ? '' : p.game === 's' ? (p.hurts.length ? p.hurts.map(esc).join(', ') : 'Unhurt') : `<b class="v">${Math.max(0, p.left)}</b> of ${p.max}${p.temp ? `, ${p.temp} temporary` : ''}`, armsText = p => p.arms.length ? p.arms.map(g => esc(g.name) + (g.left === null || g.left === undefined ? '' : ` (${g.left} left)`)).join(', ') : 'Unarmed';
   const hitBox = (p, where) => { if (p.left === null) return ''; const b = `${where}-${p.ref.replace(/\W/g, '_')}`; return `<div class="hithere"><input id="hx-${b}" inputmode="numeric" data-hx="${p.ref}|${b}" autocomplete="off" aria-label="Damage to ${esc(p.name)}" placeholder="Damage">${p.game === 's' ? `<select id="hy-${b}" aria-label="Where ${esc(p.name)} is hit">${S.BODY.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select>` : ''}${p.game === 's' || p.game === 'n' ? `<select id="hz-${b}" aria-label="Kind of damage to ${esc(p.name)}">${(p.game === 's' ? [['w', 'Wounds'], ['b', 'Bruises']] : [['h', 'Damage'], ['t', 'Temporary']]).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>` : ''}<button data-h="hit|${p.ref}|${b}" id="hb-${b}" aria-label="Apply to ${esc(p.name)}">Apply</button></div>`; };
   function hurt(ref, n, kind, area) {                      // a minus number heals
-    const was = who(ref), [k, i, j] = ref.split('.'), up = (o, f) => { o[f] = Math.max(0, (o[f] || 0) + n); };
-    if (k === 'a') A.change(i, x => { if (was.game === 's') { const h = x.si.hurt[area] = x.si.hurt[area] || {}; up(h, kind); } else if (was.game === 'n') up(x.nwo, kind === 't' ? 'temp' : 'hurt'); else up(x, 'wounds'); });
-    else { const s = A.squads().find(z => z.id === i), q = s.men.find(z => z.id === j); if (was.game === 's') up(q.hurt[area] = q.hurt[area] || {}, kind); else up(q, kind === 't' ? 'temp' : 'hurt'); A.keep(s); }
+    const was = who(ref), [k, i, j] = ref.split('.'), up = (o, f) => { o[f] = Math.max(0, (o[f] || 0) + n); }, mark = (o, t) => S.hit(o[area] = o[area] || {}, kind, n, t.boxes);
+    if (k === 'a') A.change(i, x => { if (was.game === 's') mark(x.si.hurt, S.attrs(x.si)); else if (was.game === 'n') up(x.nwo, kind === 't' ? 'temp' : 'hurt'); else up(x, 'wounds'); });
+    else { const s = A.squads().find(z => z.id === i), q = s.men.find(z => z.id === j); if (was.game === 's') mark(q.hurt, S.stats(q)); else up(q, kind === 't' ? 'temp' : 'hurt'); A.keep(s); }
     keep();
   }
 

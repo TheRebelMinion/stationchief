@@ -197,6 +197,11 @@
     if (limb) return w > n * 3 ? 'Destroyed' : w >= n ? 'Useless. May be lost.' : b + w >= n ? 'Useless until one point heals' : '';
     return w >= n ? 'Fatal' : b + w >= n ? 'CON check or out for 1d8 minutes' : '';
   }
+  /* marks damage in one area (P69-70): a wound turns bruises into wounds before it takes a clear box, and a bruise with no clear box left counts as a wound. A minus number heals. */
+  function hit(h, kind, n, boxes) {
+    if (n < 0) { h[kind] = Math.max(0, (h[kind] || 0) + n); return h; } let b = h.b || 0, w = h.w || 0;
+    const extra = kind === 'w' ? n : Math.max(0, n - Math.max(0, boxes - w - b)); b += kind === 'w' ? 0 : n - extra; h.w = w + extra; h.b = Math.max(0, b - extra); return h;
+  }
   const conState = (s, t = attrs(s)) => { const n = t.con - s.con; return !s.con ? '' : n <= 0 ? 'Dead' : n <= up(t.con / 4) ? 'Quarter CON check or unconscious. Everything at one quarter.' : n <= up(t.con / 2) ? 'Half CON check or unconscious. Everything halved.' : ''; };
   const savings = s => { const m = (n, f, x) => Array.from({ length: n }, () => d(f)).reduce((a, b) => a + b, 0) * x; switch (s.career) {
     case 'mil': case 'wrk': return m(2, 6, 1000); case 'pro': return (s.student ? m(1, 10, 100) : m(2, 10, 1000)) + m(s.degrees, 6, 1000);
@@ -251,6 +256,6 @@
     s.native = a.native && a.native.name || s.native; s.luck = Math.max(0, (R.level(a.bureau, a.xp || 0).level - (a.fameUsed || 0))) + Math.max(0, (a.luck || 0) - (a.luckUsed || 0));
     s.gear = (a.gear || []).map(g => ({ name: g.name, qty: g.qty || 1, cost: 0 })); s.age = a.years ?? R.age(a.age); s.base = spent(s).total; return s;
   }
-  const SI = { CLASH, ATT, CATS, LIST, SK, ADV, DIS, CAREERS, TECH, STYLE, BODY, PROFILE, DEGREE, d, d100, rollFive, blank, start, spare, spread, has, attrs, step, score, untrained, cost, spent, fame, tongues, warnings, health, conState, savings, talented, allowance, money, ranged, close, chanceOf, dice, result, initiative, convert, skill, fixed, nameOf, tame, lvFor, tongueFor, base };
+  const SI = { CLASH, ATT, CATS, LIST, SK, ADV, DIS, CAREERS, TECH, STYLE, BODY, PROFILE, DEGREE, d, d100, rollFive, blank, start, spare, spread, has, attrs, step, score, untrained, cost, spent, fame, tongues, warnings, health, hit, conState, savings, talented, allowance, money, ranged, close, chanceOf, dice, result, initiative, convert, skill, fixed, nameOf, tame, lvFor, tongueFor, base };
   root.SI = SI; if (typeof module !== 'undefined') module.exports = SI;
 })(typeof self !== 'undefined' ? self : globalThis);
