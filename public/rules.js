@@ -235,7 +235,7 @@
     return fit(Object.assign({
       id: 'a' + Date.now().toString(36) + d(9999).toString(36), look: d(12) - 1, edition: 'original', name: '', code: '', bureau: 'inv', player: true,
       sex: d(2) === 1 ? 'f' : 'm', hand: 'Right', weight: '', origin: '', rolls: rollTraits(), native: { name: 'English', dice: three() },
-      areas: [], langs: [], gear: [], imp: {}, lost: {}, owner: '', alias: '', race: '', residence: '', cover: '', fameUsed: 0, luck: d10(), luckUsed: 0, injuries: [], wounds: 0, xp: 0, ledger: [], log: [], notes: '', bio: ''
+      areas: [], langs: [], gear: [], imp: {}, lost: {}, owner: '', org: '', alias: '', race: '', residence: '', cover: '', fameUsed: 0, luck: d10(), luckUsed: 0, injuries: [], wounds: 0, xp: 0, ledger: [], log: [], notes: '', bio: ''
     }, rollBody(), keep));
   }
 
@@ -258,7 +258,7 @@
       const rest = (a.xp || 0) - a.log.reduce((s, x) => s + (x.kind === 'course' ? 0 : x.xp), 0);
       if (rest) a.log.unshift({ kind: 'old', date: '', what: 'Experience from before this log was kept', xp: rest, money: 0 });
     }
-    for (const k of ['owner', 'alias', 'race', 'residence', 'cover', 'bio', 'notes']) if (a[k] === undefined) a[k] = '';
+    for (const k of ['owner', 'alias', 'race', 'residence', 'cover', 'bio', 'notes', 'org']) if (a[k] === undefined) a[k] = '';
     return a;
   }
   const funds = a => (a.ledger || []).reduce((s, x) => s + x.amount, 0);      // money added or paid out since the start

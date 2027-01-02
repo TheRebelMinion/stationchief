@@ -154,12 +154,26 @@ const MAX_IMG = 3500000, MAX_IMGS = 150000000, IMG_COUNT = 400;
 function imgFile(string $id): string { global $box; return "$box/images/$id"; }
 function dropImage(string $id): void { q('DELETE FROM images WHERE id=?', $id); foreach (glob(imgFile($id) . '*') ?: [] as $f) @unlink($f); }
 function mapsOf($x): array { return array_values(array_filter(is_array($x->maps ?? null) ? $x->maps : [], fn($m) => is_object($m) && is_string($m->id ?? null) && is_string($m->img ?? null) && preg_match('/^[0-9a-f]{32}$/', $m->img))); }
-/* The covered parts as whole shares of the picture, or null when they make no sense; then the picture is not shown at all. */
+/* The covers, in the order they were made: each hides a part, or (u) shows it again. A part is a box (x, y, w, h) or an outline (p), in shares of the picture.
+   Null when they make no sense; then the picture is not shown at all. */
 function coversOf($m): ?array {
-  if (!property_exists($m, 'covers') || $m->covers === null) return []; if (!is_array($m->covers) || count($m->covers) > 2000) return null; $out = [];
-  foreach ($m->covers as $c) { if (!is_object($c)) return null; $v = []; foreach (['x', 'y', 'w', 'h'] as $k) { $n = $c->$k ?? null; if ((!is_int($n) && !is_float($n)) || !is_finite((float) $n)) return null; $v[] = max(0.0, min(1.0, (float) $n)); } $out[] = $v; } return $out;
+  if (!property_exists($m, 'covers') || $m->covers === null) return []; if (!is_array($m->covers) || count($m->covers) > 2000) return null; $out = []; $all = 0; $n = fn($v) => (is_int($v) || is_float($v)) && is_finite((float) $v) ? max(0.0, min(1.0, (float) $v)) : null;
+  foreach ($m->covers as $c) { if (!is_object($c)) return null; $u = $c->u ?? false; if (!is_bool($u)) return null; $p = [];
+    if (property_exists($c, 'p')) { if (!is_array($c->p) || count($c->p) < 6 || count($c->p) % 2 || ($all += count($c->p)) > 60000) return null; foreach ($c->p as $v) { if (($v = $n($v)) === null) return null; $p[] = $v; } $out[] = ['p' => $p, 'u' => $u]; continue; }
+    foreach (['x', 'y', 'w', 'h'] as $k) { if (($v = $n($c->$k ?? null)) === null) return null; $p[] = $v; } $out[] = ['b' => $p, 'u' => $u]; } return $out;
 }
-function under(array $covers, float $x, float $y): bool { foreach ($covers as [$a, $b, $w, $h]) if ($x >= $a && $x <= $a + $w && $y >= $b && $y <= $b + $h) return true; return false; }
+function inside(array $c, float $x, float $y): bool {
+  if (isset($c['b'])) { [$a, $b, $w, $h] = $c['b']; return $x >= $a && $x <= $a + $w && $y >= $b && $y <= $b + $h; } $p = $c['p']; $n = count($p); $in = false;
+  for ($i = 0, $j = $n - 2; $i < $n; $j = $i, $i += 2) if (($p[$i + 1] > $y) !== ($p[$j + 1] > $y) && $x < ($p[$j] - $p[$i]) * ($y - $p[$i + 1]) / ($p[$j + 1] - $p[$i + 1]) + $p[$i]) $in = !$in; return $in;
+}
+function under(array $covers, float $x, float $y): bool { $hid = false; foreach ($covers as $c) if (inside($c, $x, $y)) $hid = !$c['u']; return $hid; }
+/* hides and shows the parts one after the other; what is shown again is painted from the whole picture, kept beside it */
+function paintCovers($flat, $whole, array $covers, int $w, int $h, int $ink): void {
+  imagesettile($flat, $whole); foreach ($covers as $c) { $how = $c['u'] ? IMG_COLOR_TILED : $ink; $e = $c['u'] ? 0 : 1;
+    if (isset($c['b'])) { [$x, $y, $cw, $ch] = $c['b']; imagefilledrectangle($flat, (int) floor($x * $w) - $e, (int) floor($y * $h) - $e, (int) ceil(($x + $cw) * $w) + ($e ?: -1), (int) ceil(($y + $ch) * $h) + ($e ?: -1), $how); continue; }
+    $q = []; foreach ($c['p'] as $i => $v) $q[] = (int) round($v * ($i % 2 ? $h : $w)); if (PHP_VERSION_ID < 80000) imagefilledpolygon($flat, $q, intdiv(count($q), 2), $how); else imagefilledpolygon($flat, $q, $how);
+    if ($e) { imagesetthickness($flat, 3); for ($i = 0, $j = count($q) - 2; $i < count($q); $j = $i, $i += 2) imageline($flat, $q[$j], $q[$j + 1], $q[$i], $q[$i + 1], $ink); imagesetthickness($flat, 1); } }
+}
 function coverKey(array $covers): string { return $covers ? substr(hash('sha256', enc($covers)), 0, 16) : 'all'; }
 function sendImage(string $file, string $type): void { header('Content-Type: ' . $type); header('Content-Length: ' . filesize($file)); header('Cache-Control: private, max-age=86400'); header("Content-Security-Policy: default-src 'none'; sandbox"); header('Content-Disposition: inline'); readfile($file); exit; }
 function image(): void {
@@ -169,7 +183,7 @@ function image(): void {
     if ($m->img !== $id || ($m->open ?? false) !== true) continue; $c = coversOf($m); if ($c === null) continue; if (!$c) sendImage($f, $r->type);
     if (!function_exists('imagecreatefromstring')) continue; $cut = $f . '.' . coverKey($c) . '.jpg';
     if (!is_file($cut)) { @ini_set('memory_limit', '512M'); $g = @imagecreatefromstring((string) file_get_contents($f)); if (!$g) continue; $w = imagesx($g); $h = imagesy($g); $flat = imagecreatetruecolor($w, $h); imagefill($flat, 0, 0, imagecolorallocate($flat, 255, 255, 255)); imagecopy($flat, $g, 0, 0, 0, 0, $w, $h); $ink = imagecolorallocate($flat, 28, 32, 36);
-      foreach ($c as [$x, $y, $cw, $ch]) imagefilledrectangle($flat, (int) floor($x * $w) - 1, (int) floor($y * $h) - 1, (int) ceil(($x + $cw) * $w) + 1, (int) ceil(($y + $ch) * $h) + 1, $ink);
+      $whole = imagecreatetruecolor($w, $h); imagecopy($whole, $flat, 0, 0, 0, 0, $w, $h); paintCovers($flat, $whole, $c, $w, $h, $ink);
       foreach (glob($f . '.*.jpg') ?: [] as $o) if (filemtime($o) < time() - 3600) @unlink($o); $tmp = $cut . '.' . bin2hex(random_bytes(4)); if (!imagejpeg($flat, $tmp, 86)) continue; rename($tmp, $cut); }
     sendImage($cut, 'image/jpeg'); }
   stop('Not found.', 404);
