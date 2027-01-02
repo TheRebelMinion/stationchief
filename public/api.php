@@ -188,9 +188,9 @@ function image(): void {
   if ((int) $r->owner === (int) $u->id) sendImage($f, $r->type);
   foreach (q("SELECT d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=? AND m.gm=?", $u->id, $r->owner)->fetchAll() as $d) foreach (mapsOf(dec($d->body)) as $m) {
     if ($m->img !== $id || ($m->open ?? false) !== true) continue; $c = coversOf($m); $s = patchesOf($m); if ($c === null || $s === null) continue; if (!$c && !$s) sendImage($f, $r->type);
-    if (!function_exists('imagecreatefromstring')) continue; $cut = $f . '.' . coverKey([...$s, ...$c]) . '.jpg';
+    if (!function_exists('imagecreatefromstring')) continue; $cut = $f . '.' . coverKey([...$s, ...$c, ...($fill = fillsOf($m))]) . '.jpg';
     if (!is_file($cut)) { @ini_set('memory_limit', '512M'); $g = @imagecreatefromstring((string) file_get_contents($f)); if (!$g) continue; $w = imagesx($g); $h = imagesy($g); $flat = imagecreatetruecolor($w, $h); imagefill($flat, 0, 0, imagecolorallocate($flat, 255, 255, 255)); imagecopy($flat, $g, 0, 0, 0, 0, $w, $h); $ink = imagecolorallocate($flat, 28, 32, 36);
-      if ($s) paintCovers($flat, $flat, $s, $w, $h, $ink); $whole = imagecreatetruecolor($w, $h); imagecopy($whole, $flat, 0, 0, 0, 0, $w, $h); paintCovers($flat, $whole, $c, $w, $h, $ink);
+      foreach ($fill as $z) { $q = []; foreach ($z['p'] as $i => $v) $q[] = (int) round($v * ($i % 2 ? $h : $w)); $how = imagecolorallocatealpha($flat, ...[...PATCH_INK[$z['c']], $z['f'] === 1 ? 83 : 0]); if (PHP_VERSION_ID < 80000) imagefilledpolygon($flat, $q, intdiv(count($q), 2), $how); else imagefilledpolygon($flat, $q, $how); } if ($s) paintCovers($flat, $flat, $s, $w, $h, $ink); $whole = imagecreatetruecolor($w, $h); imagecopy($whole, $flat, 0, 0, 0, 0, $w, $h); paintCovers($flat, $whole, $c, $w, $h, $ink);
       foreach (glob($f . '.*.jpg') ?: [] as $o) if (filemtime($o) < time() - 3600) @unlink($o); $tmp = $cut . '.' . bin2hex(random_bytes(4)); if (!imagejpeg($flat, $tmp, 86)) continue; rename($tmp, $cut); }
     sendImage($cut, 'image/jpeg'); }
   stop('Not found.', 404);
@@ -207,11 +207,16 @@ function sweep(): void {
   global $box; foreach (glob("$box/images/*") ?: [] as $f) if (filemtime($f) < time() - 86400 && !one('SELECT 1 FROM images WHERE id=?', substr(basename($f), 0, 32))) @unlink($f);
 }
 /* The Admin's drawings that are shared, cut off where they run under a cover or a patch. A drawing is a line through points (p), in shares of the picture. */
-function inkFor($m, array $hid): array {
+function inkOf($m): array {
   $l = []; $all = 0; foreach (array_slice(is_array($m->ink ?? null) ? $m->ink : [], 0, 1000) as $z) {
     if (!is_object($z) || ($z->open ?? false) !== true || !is_array($z->p ?? null) || count($z->p) < 4 || count($z->p) % 2 || ($all += count($z->p)) > 60000) continue; $p = []; foreach ($z->p as $v) { if (!(is_int($v) || is_float($v)) || !is_finite((float) $v)) continue 2; $p[] = max(0.0, min(1.0, (float) $v)); }
-    $w = $z->w ?? 5; $l[] = ['p' => $p, 'c' => is_string($z->c ?? null) && isset(PATCH_INK[$z->c]) ? $z->c : 'r', 'w' => is_int($w) || is_float($w) ? max(1, min(30, (int) $w)) : 5]; }
-  if (!$hid || !$l) return $l; if (!function_exists('imagecreatetruecolor')) return [];
+    $w = $z->w ?? 5; $l[] = ['p' => $p, 'c' => is_string($z->c ?? null) && isset(PATCH_INK[$z->c]) ? $z->c : 'r', 'w' => is_int($w) || is_float($w) ? max(1, min(30, (int) $w)) : 5] + (in_array($z->f ?? 0, [1, 2], true) && count($p) > 5 ? ['f' => $z->f] : []); }
+  return $l;
+}
+function fillsOf($m): array { return array_values(array_filter(inkOf($m), fn($z) => isset($z['f']))); }
+function inkFor($m, array $hid): array {
+  $l = inkOf($m); if (!$hid || !$l) return $l; foreach ($l as $i => $_) unset($l[$i]['f']);      // here the fills are painted on the picture instead, under the covers (see image)
+  if (!function_exists('imagecreatetruecolor')) return [];
   $w = 1000; $h = max(50, min(4000, (int) round(1000 * max(1, (int) ($m->h ?? 3)) / max(1, (int) ($m->w ?? 4))))); $g = imagecreatetruecolor($w, $h); $white = imagecolorallocate($g, 255, 255, 255); imagefill($g, 0, 0, $white); $o = imagecreatetruecolor($w, $h); imagefill($o, 0, 0, $white); paintCovers($g, $o, $hid, $w, $h, 0, false);
   $see = fn($x, $y) => (imagecolorat($g, min($w - 1, (int) ($x * $w)), min($h - 1, (int) ($y * $h))) & 255) > 128; $out = []; $left = 400000;
   foreach ($l as $z) { $p = $z['p']; $n = count($p); $run = []; $last = null; $end = function () use (&$run, &$out, $z) { if (count($run) > 2) $out[] = ['p' => $run] + $z; $run = []; };
@@ -225,7 +230,7 @@ function inkFor($m, array $hid): array {
 function mapsFor($x): array {
   $out = []; $t = fn($v, $n) => is_string($v) ? mb_substr($v, 0, $n) : ''; foreach (mapsOf($x) as $m) { if (($m->open ?? false) !== true) continue; $c = coversOf($m); $s = patchesOf($m); if ($c === null || $s === null) continue; $pins = [];
     foreach (is_array($m->pins ?? null) ? $m->pins : [] as $p) { if (!is_object($p) || ($p->open ?? false) !== true || !is_numeric($p->x ?? null) || !is_numeric($p->y ?? null) || under($c, (float) $p->x, (float) $p->y) || under($s, (float) $p->x, (float) $p->y)) continue; $pins[] = ['id' => $t($p->id ?? '', 40), 'x' => (float) $p->x, 'y' => (float) $p->y, 'label' => $t($p->label ?? '', 80), 'kind' => in_array($p->kind ?? '', ['a', 'm', 'n'], true) ? $p->kind : 'n']; }
-    $out[] = ['id' => $t($m->id, 40), 'img' => $m->img, 'v' => coverKey([...$s, ...$c]), 'name' => $t($m->name ?? '', 100), 'kind' => ($m->kind ?? '') === 'h' ? 'h' : 'm', 'w' => (int) ($m->w ?? 0), 'h' => (int) ($m->h ?? 0), 'pins' => $pins, 'ink' => inkFor($m, [...$c, ...$s])]; } return $out;
+    $out[] = ['id' => $t($m->id, 40), 'img' => $m->img, 'v' => coverKey($c || $s ? [...$s, ...$c, ...fillsOf($m)] : []), 'name' => $t($m->name ?? '', 100), 'kind' => ($m->kind ?? '') === 'h' ? 'h' : 'm', 'w' => (int) ($m->w ?? 0), 'h' => (int) ($m->h ?? 0), 'pins' => $pins, 'ink' => inkFor($m, [...$c, ...$s])]; } return $out;
 }
 
 /* What a player may see of a fight: the list the Admin's page prepared for players, with the record numbers taken out. Anyone hidden is not in that list,
