@@ -221,6 +221,11 @@ function clocksFor($x): array {
     if ($c->kind === 'time') $o += ['end' => $n($c->end ?? 0, 9e15), 'left' => $n($c->left ?? 0, 1e9)]; else { $v = $n($c->n ?? 0, 999); $s = is_array($c->steps ?? null) ? ($c->steps[$v] ?? '') : ''; $o += ['n' => $v, 'max' => max(1, $n($c->max ?? 1, 999)), 'step' => is_string($s) ? mb_substr($s, 0, 60) : '']; } $l[] = $o; }
   return $l;
 }
+/* the rewards on offer that are shared: what they are for and what they pay, not which objective they hang on or who was paid */
+function rewardsFor($x): array {
+  $l = []; $t = fn($v, $n) => is_string($v) ? mb_substr($v, 0, $n) : ''; foreach (array_slice(is_array($x->rewards ?? null) ? $x->rewards : [], 0, 200) as $z) { if (!is_object($z) || ($z->open ?? false) !== true) continue; $o = ['what' => $t($z->what ?? '', 120), 'task' => $t($z->task ?? '', 80), 'share' => ($z->share ?? false) === true, 'paid' => is_object($z->given ?? null)];
+    foreach (['xp', 'ff', 'mp', 'rep', 'money'] as $k) if (is_int($z->$k ?? null) || is_float($z->$k ?? null)) $o[$k] = (int) max(-1e9, min(1e9, $z->$k)); $l[] = $o; } return $l;
+}
 function brief(int $gm, string $mid, $row, int $for): array {
   $x = dec($row->body); $t = fn($v, $n = 4000) => is_string($v) ? mb_substr($v, 0, $n) : ''; $open = fn($l) => array_values(array_filter(is_array($l) ? $l : [], fn($z) => is_object($z) && ($z->open ?? false) === true && is_string($z->id ?? null)));
   $team = []; foreach (q("SELECT d.owner, d.body, u.name AS who FROM docs d JOIN users u ON u.id=d.owner WHERE d.kind='agent' AND ((d.gm=? AND d.mid=?) OR d.owner=?)", $gm, $mid, $gm) as $r) {
@@ -228,7 +233,7 @@ function brief(int $gm, string $mid, $row, int $for): array {
   usort($team, fn($p, $q) => strcasecmp($p['name'], $q['name'])); $who = one('SELECT name FROM users WHERE id=?', $gm);
   return ['id' => "x{$gm}_{$mid}", 'kind' => 'mission', 'guest' => true, 'admin' => '', 'by' => $who->name, 'name' => $t($x->name ?? '', 80), 'rules' => in_array($x->rules ?? '', ['o', 's', 'n'], true) ? $x->rules : '', 'status' => $t($x->status ?? '', 10), 'when' => $t($x->when ?? '', 80), 'place' => $t($x->place ?? '', 100),
     'notes' => ($x->notesOpen ?? false) === true ? $t($x->notes ?? '', 12000) : '', 'goals' => array_map(fn($g) => ['id' => $t($g->id, 64), 'text' => $t($g->text ?? '', 400), 'done' => ($g->done ?? false) === true, 'open' => true], $open($x->goals ?? [])),
-    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? '', 12000), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x), 'fight' => fightFor($x, $for), 'clocks' => clocksFor($x)];
+    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? '', 12000), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x), 'fight' => fightFor($x, $for), 'clocks' => clocksFor($x), 'rewards' => rewardsFor($x)];
 }
 
 /* ---- what the page can ask for ---- */
