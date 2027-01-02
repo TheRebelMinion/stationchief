@@ -105,7 +105,7 @@
 
   /* ---- checking ---- */
   function sort(pages) {
-    const all = T.sections(pages); if (!all.length) return start('No text was found in that PDF.'); W.all = all; W.depths = T.depths(all); W.cut = (W.depths.find(d => d.n <= 120) || W.depths.at(-1)).cut; W.rules = T.rules(all); W.maps = new Set(); W.pick = pick(); seek(); review();
+    const all = T.sections(pages); if (!all.length) return start('No text was found in that PDF.'); W.all = all; W.depths = T.depths(all); W.cut = (W.depths.find(d => d.n - all.filter(z => z.place).length <= 120) || W.depths.at(-1)).cut; W.rules = T.rules(all); W.maps = new Set(); W.pick = pick(); seek(); review();
   }
   const pick = () => T.shorter(W.all, W.cut).map(z => ({ ...z, k: uid(), title: z.title || 'Opening text' }));
   const words = t => (t.match(/\S+/g) || []).length;
