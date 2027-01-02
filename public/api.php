@@ -214,6 +214,13 @@ function fightFor($x, int $for) {
   return ['round' => max(1, min(9999, (int) ($f->round ?? 1))), 'now' => $now, 'who' => $l];
 }
 /* ---- all that a player may see of a mission ---- */
+/* the countdowns, counters and timers that are shared, without what happens at the end or the names of steps still to come */
+function clocksFor($x): array {
+  $l = []; if (in_array($x->status ?? '', ['done', 'fail'], true)) return $l; $n = fn($v, $hi) => is_int($v) || is_float($v) ? (int) max(0, min($hi, $v)) : 0; foreach (array_slice(is_array($x->clocks ?? null) ? $x->clocks : [], 0, 60) as $c) {
+    if (!is_object($c) || ($c->open ?? false) !== true || !is_string($c->id ?? null) || !in_array($c->kind ?? '', ['down', 'up', 'time'], true)) continue; $o = ['id' => mb_substr($c->id, 0, 64), 'kind' => $c->kind, 'name' => is_string($c->name ?? null) ? mb_substr($c->name, 0, 60) : ''];
+    if ($c->kind === 'time') $o += ['end' => $n($c->end ?? 0, 9e15), 'left' => $n($c->left ?? 0, 1e9)]; else { $v = $n($c->n ?? 0, 999); $s = is_array($c->steps ?? null) ? ($c->steps[$v] ?? '') : ''; $o += ['n' => $v, 'max' => max(1, $n($c->max ?? 1, 999)), 'step' => is_string($s) ? mb_substr($s, 0, 60) : '']; } $l[] = $o; }
+  return $l;
+}
 function brief(int $gm, string $mid, $row, int $for): array {
   $x = dec($row->body); $t = fn($v, $n = 4000) => is_string($v) ? mb_substr($v, 0, $n) : ''; $open = fn($l) => array_values(array_filter(is_array($l) ? $l : [], fn($z) => is_object($z) && ($z->open ?? false) === true && is_string($z->id ?? null)));
   $team = []; foreach (q("SELECT d.owner, d.body, u.name AS who FROM docs d JOIN users u ON u.id=d.owner WHERE d.kind='agent' AND ((d.gm=? AND d.mid=?) OR d.owner=?)", $gm, $mid, $gm) as $r) {
@@ -221,7 +228,7 @@ function brief(int $gm, string $mid, $row, int $for): array {
   usort($team, fn($p, $q) => strcasecmp($p['name'], $q['name'])); $who = one('SELECT name FROM users WHERE id=?', $gm);
   return ['id' => "x{$gm}_{$mid}", 'kind' => 'mission', 'guest' => true, 'admin' => '', 'by' => $who->name, 'name' => $t($x->name ?? '', 80), 'rules' => in_array($x->rules ?? '', ['o', 's', 'n'], true) ? $x->rules : '', 'status' => $t($x->status ?? '', 10), 'when' => $t($x->when ?? '', 80), 'place' => $t($x->place ?? '', 100),
     'notes' => ($x->notesOpen ?? false) === true ? $t($x->notes ?? '', 12000) : '', 'goals' => array_map(fn($g) => ['id' => $t($g->id, 64), 'text' => $t($g->text ?? '', 400), 'done' => ($g->done ?? false) === true, 'open' => true], $open($x->goals ?? [])),
-    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? '', 12000), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x), 'fight' => fightFor($x, $for)];
+    'cards' => array_map(fn($c) => ['id' => $t($c->id, 64), 'name' => $t($c->name ?? '', 200), 'kind' => $t($c->kind ?? '', 20), 'text' => $t($c->text ?? '', 12000), 'open' => true], $open($x->cards ?? [])), 'team' => $team, 'maps' => mapsFor($x), 'fight' => fightFor($x, $for), 'clocks' => clocksFor($x)];
 }
 
 /* ---- what the page can ask for ---- */
@@ -269,7 +276,7 @@ $do = [
     $briefs = []; foreach (q("SELECT m.gm, m.mid, d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=?", $i)->fetchAll() as $r) $briefs[] = brief((int) $r->gm, $r->mid, $r, $i);
     $players = []; foreach (q('SELECT m.mid, u.id, u.name FROM members m JOIN users u ON u.id=m.user WHERE m.gm=? ORDER BY u.name', $i) as $r) $players[$r->mid][] = ['id' => (int) $r->id, 'name' => $r->name];
     $codes = []; foreach (q('SELECT mid, code FROM codes WHERE gm=?', $i) as $r) $codes[$r->mid] = $r->code; $news = q('SELECT mid, text FROM news WHERE gm=?', $i)->fetchAll(); if ($news) q('DELETE FROM news WHERE gm=?', $i);
-    return ['rev' => nowRev(), 'me' => card($u), 'docs' => $docs, 'ids' => $ids, 'briefs' => $briefs, 'players' => (object) $players, 'codes' => (object) $codes, 'news' => $news];
+    return ['rev' => nowRev(), 'now' => (int) round(microtime(true) * 1000), 'me' => card($u), 'docs' => $docs, 'ids' => $ids, 'briefs' => $briefs, 'players' => (object) $players, 'codes' => (object) $codes, 'news' => $news];
   },
 
   'save' => function ($in) {
