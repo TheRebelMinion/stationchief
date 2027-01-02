@@ -89,16 +89,16 @@ function settle(closing) {
 const orgField = () => inp('org', 'Organization', a.org || '', 'autocomplete="off" maxlength="80" list="orgs"') + `<datalist id="orgs">${[...new Set(Object.values(saved).map(z => z.org).filter(Boolean))].sort().map(o => `<option value="${esc(o)}">`).join('')}</datalist>`;      // who the agent works for, with the names already used
 const inp = (id, label, v, x = '') => `<div><label for="${id}">${label}</label><input id="${id}" value="${esc(v)}" ${x}></div>`;
 const sel = (id, label, v, opts) => `<div>${label ? `<label for="${id}">${label}</label>` : ''}<select id="${id}" ${label ? '' : 'aria-label="Area of knowledge"'}>${opts.map(([k, n]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
-/* Stand-in portraits, made with AI: invented people, twelve men and twelve women. The first half of each group of six has no glasses.
+/* Stand-in portraits, made with AI: invented people, 48 men and 48 women. The first three of each six have no glasses.
    a.face is the player's pick; a.look is rolled with the agent; agents from before that go by their id. */
-const PLAIN = [0, 1, 2, 6, 7, 8, 12, 13, 14, 18, 19, 20], SPECS = [3, 4, 5, 9, 10, 11, 15, 16, 17, 21, 22, 23], faceList = () => a.specs.on || (isSI() && SI.has(a.si, 'Vision Impairment')) ? [...SPECS, ...PLAIN] : [...PLAIN, ...SPECS];
+const PLAIN = [...Array(48).keys()].filter(i => i % 6 < 3), SPECS = PLAIN.map(i => i + 3), faceList = () => a.specs.on || (isSI() && SI.has(a.si, 'Vision Impairment')) ? [...SPECS, ...PLAIN] : [...PLAIN, ...SPECS];
 const faceNow = () => a.face ?? faceList()[a.look ?? [...a.id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7) % 3], faceUrl = () => `faces/${a.sex === 'f' ? 'f' : 'm'}${faceNow()}.jpg`;
 
 function draw() {
   const { t, g, m, lv, h } = calc(), B = on() ? C.BUREAUS : R.BUREAUS, bk = bureauKey(), xs = on() ? C.extras(a) : {};
   dress();
   const src = photoUrl(a);
-  put('pic', `<button id="photo">${src ? `<img src="${src}" alt="Photo of ${esc(label(a))}">` : `<img src="${faceUrl()}" alt="Stand-in portrait">`}<span>${src ? 'Change photo' : 'Add your photo'}</span></button>${src ? '<button id="nophoto">Remove photo</button>' : '<button id="newface">Different face</button>'}`);
+  put('pic', `<button id="photo">${src ? `<img src="${src}" alt="Photo of ${esc(label(a))}">` : `<img src="${faceUrl()}" alt="Stand-in portrait">`}<span>${src ? 'Change photo' : 'Add your photo'}</span></button>${src ? '<button id="nophoto">Remove photo</button>' : '<button id="newface">Different face</button><button id="pickface">Choose a photo</button>'}`);
   put('who', isNW() ? NWUI.who() : isSI() ? SIUI.who() : rulesPick() + missionField() + inp('name', 'Name', a.name, 'autocomplete="off"') + inp('alias', 'Alias', a.alias, 'autocomplete="off"') + inp('code', 'Code name', a.code, 'autocomplete="off"') + inp('owner', 'Player name', a.owner) + orgField() + sel('bureau', 'Bureau', bk, Object.entries(B).map(([k, b]) => [k, b.name])) + inp('origin', 'National origin', a.origin) + sel('player', 'Character type', a.player ? 'y' : 'n', [['y', 'Player character'], ['n', 'Non-player (no bonus)']]) + inp('race', 'Race', a.race) + inp('residence', 'Residence', a.residence) + inp('cover', 'Cover occupation', a.cover));
   put('rank', isNW() ? NWUI.rank() : isSI() ? SIUI.rank() : `<span>${B[bk].section}: ${B[bk].name}</span><span>Level <b class="v">${lv.level}</b> ${lv.rank}</span><span class="dim">${lv.next.toLocaleString('en-US')} points for level ${lv.level + 1}</span>${on() ? C.classes(a).map(c => `<span>Level <b class="v">${c.level}</b> ${c.name}</span>`).join('') : ''}`);
   put('prim', R.PRIMARY.map(([k, n]) => `<div>${n}<strong>${t[k]}</strong><span class="dim">${a.player ? 'Bonus +' + R.bonus(a.rolls[k]) : 'No bonus'}${xs[k] ? ', Companion +' + xs[k] : ''}</span><div class="in">${inp('r-' + k, 'Die roll', a.rolls[k], 'inputmode="numeric"')}${inp('im-' + k, 'Improved', a.imp[k] || 0, 'inputmode="numeric"')}${inp('lo-' + k, 'Lost', a.lost[k] || 0, 'inputmode="numeric"')}</div></div>`).join(''));
@@ -561,7 +561,10 @@ const acts = {
   cgo: () => { const e = C.enroll(a, K.name, K.spec, K.weeks); let g; edit(() => { g = C.graduate(e, K.spec); a.co.courses.push(g); a.log.push({ kind: 'course', date: today(), what: g.name + (g.spec ? ': ' + g.spec : ''), xp: g.xp, money: -g.cost }); }); if (!saved[a.id]) say('Course completed. Store this agent to keep it.'); },
   mroll: () => { M.die = R.d10(); draw(); },
   mgo: () => { const r = mission(), note = $('mnote').value.trim(); $('mnote').value = ''; edit(() => { a.xp += r.xp; if (r.pay) a.ledger.push({ date: today(), amount: r.pay, why: 'Mission task: ' + r.m.name }); a.log.push({ kind: 'mission', date: today(), what: r.m.name, xp: r.xp, money: r.pay || 0, note }); }); M.die = R.d10(); draw(); if (!saved[a.id]) say('Reward added. Store this agent to keep it.'); },
-  print: () => dossier(), photo: () => $('file').click(), nophoto: () => edit(() => { delete a.photo; }), newface: () => edit(() => { const l = faceList(); a.face = l[(l.indexOf(faceNow()) + 1) % l.length]; })
+  print: () => dossier(), photo: () => $('file').click(), nophoto: () => edit(() => { delete a.photo; }), pickface: () => {
+    const l = faceList(), now = faceNow(), f = a.sex === 'f', spec = i => i % 6 > 2, group = (t, k) => `<h3>${t}</h3><div class="vfaces">${k.map((i, n) => `<button type="button" data-face="${i}"${i === now ? ' aria-pressed="true"' : ''}><img src="faces/${f ? 'f' : 'm'}${i}.jpg" alt="${f ? 'Woman' : 'Man'} ${n + 1}${spec(i) ? ', with glasses' : ''}" loading="lazy"></button>`).join('')}</div>`, one = spec(l[0]);
+    $('facebody').innerHTML = group(one ? 'With glasses' : 'Without glasses', l.slice(0, 24)) + group(one ? 'Without glasses' : 'With glasses', l.slice(24)); $('facesay').textContent = `To see ${f ? 'men' : 'women'}, change Sex in the agent\u2019s description first.`; $('faced').showModal(); $('facebody').scrollTop = 0; $('facebody').querySelector('[aria-pressed=true]')?.focus();
+  }, newface: () => edit(() => { const l = faceList(); a.face = l[(l.indexOf(faceNow()) + 1) % l.length]; })
 };
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -737,4 +740,5 @@ hot?.ready ? hot.ready(start) : start(hot?.data);
 $('mdlg').addEventListener('change', e => { e.stopPropagation(); if (e.target.id === 'md-rules') missionForm(editing, true); });        // nothing in the mission form takes effect until it is saved
 addEventListener('pagehide', () => { window.LEAVING = true; settle(true); if (timer) saveNow(); if (dirty.size) flushSquads(); }); addEventListener('pageshow', () => { window.LEAVING = false; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && !window.LEAVING) { settle(false); setTimeout(() => { if (timer) saveNow(); if (dirty.size) flushSquads(); }); } });
+$('faced').addEventListener('click', e => { const b = e.target.closest('[data-face]'); if (!b && !e.target.closest('#faceno')) return; e.stopPropagation(); $('faced').close(); if (b) edit(() => { a.face = +b.dataset.face; }); $('pickface')?.focus(); });
 }

@@ -233,7 +233,7 @@
   const rollBody = () => ({ h: [d10(), d10()], age: three(), specs: { on: d10() <= 3, noContacts: d10() === 1, pct: d100() } });
   function newAgent(keep) {
     return fit(Object.assign({
-      id: 'a' + Date.now().toString(36) + d(9999).toString(36), look: d(12) - 1, edition: 'original', name: '', code: '', bureau: 'inv', player: true,
+      id: 'a' + Date.now().toString(36) + d(9999).toString(36), look: d(24) - 1, edition: 'original', name: '', code: '', bureau: 'inv', player: true,
       sex: d(2) === 1 ? 'f' : 'm', hand: 'Right', weight: '', origin: '', rolls: rollTraits(), native: { name: 'English', dice: three() },
       areas: [], langs: [], gear: [], imp: {}, lost: {}, owner: '', org: '', alias: '', race: '', residence: '', cover: '', fameUsed: 0, luck: d10(), luckUsed: 0, injuries: [], wounds: 0, xp: 0, ledger: [], log: [], notes: '', bio: ''
     }, rollBody(), keep));
