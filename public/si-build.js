@@ -78,13 +78,17 @@
   }
   /* places the five rolls where the job needs them, then the points that bring the total to 275 */
   function bodyOf(s, J) { const r = S.ATT.map((_, i) => i).sort((x, y) => s.rolls[y] - s.rolls[x]), keys = S.ATT.map(z => z[0]); s.method = 'assign'; s.add = {}; J.best.forEach((k, i) => { s.pick[keys.indexOf(k)] = r[i]; }); const b = S.start(s), now = k => b[k] + (s.add[k] || 0); for (let n = S.spare(s); n > 0; n--) { const k = J.best.slice(0, 2).find(z => now(z) < 62) || keys.filter(z => now(z) < 70).sort((x, y) => now(x) - now(y))[0]; if (!k) break; s.add[k] = (s.add[k] || 0) + 1; } }
-  /* the whole agent. `who` holds what is already known: sex, face, photo, name and so on, none of which is changed */
-  function build(job, who = {}) {
-    const k = JOBS[job] ? job : one(Object.keys(JOBS)), J = JOBS[k], PL = (g.VROLL || {})._?.PLACES || { 'United States': ['English', 'Grant', 'Audrey', 'Mercer'] }, from = PL[who.origin] ? who.origin : d(10) <= 4 ? 'United States' : one(Object.keys(PL)), P = PL[from], sex = who.sex === 'f' ? 'f' : 'm', hair = who.photo ? '' : HAIR[sex][who.face] || '', s = S.blank(); s.native = P[0]; s.career = J.career; s.rank = J.name;
-    bodyOf(s, J); traits(s, J); for (let i = 0; i < 60 && !learn(s, J); i++); s.age = /[gx]/.test(hair) ? 33 + d(6) : 23 + d(14); if (J.career === 'pro') s.degrees = d(3) === 1 ? 1 : 0; s.savings = S.savings(s); if (J.career === 'oth') s.savings = Math.max(s.savings, 600); const al = S.allowance(s); if (al) s.savings += Math.round(al / 10); outfit(s);
-    const h = [R.d10(), R.d10()], tone = one(TONE[hair] || ['']), CO = R.CO || g.COMPANION; s.height = R.height(sex, ...h).text; s.weight = CO ? `${CO.weight(sex, R.d100())} lb` : ''; s.hair = tone; s.eyes = one(/[brw]/.test(hair) ? ['Blue', 'Green', 'Hazel', 'Brown', 'Gray'] : ['Brown', 'Dark brown', 'Hazel']); s.tags = one(S.TAGS || ['']); s.voice = one(VOICE); for (const z of S.PROFILE) s.profile[z] = S.DEGREE[Math.min(4, Math.max(0, d(3) + (z === 'Cruelty' ? -2 : z === 'Loyalty' || z === 'Sanity' ? 1 : 0)))];
+  /* who they are, whatever the rules: name, home, looks and a line of history. Nothing that is already known is changed */
+  function persona(J, who = {}) {
+    const PL = (g.VROLL || {})._?.PLACES || { 'United States': ['English', 'Grant', 'Audrey', 'Mercer'] }, from = PL[who.origin] ? who.origin : d(10) <= 4 ? 'United States' : one(Object.keys(PL)), P = PL[from], sex = who.sex === 'f' ? 'f' : 'm', hair = who.photo ? '' : HAIR[sex][who.face] || '', CO = R.CO || g.COMPANION;
     const first = one(P[sex === 'f' ? 2 : 1].split(' ')), last = one(P[3].replace(/De Luca/, 'De_Luca').replace(/Van Wyk/, 'Van_Wyk').split(' ')).replace('_', ' '), name = who.name || `${first} ${last}`;
-    return { job: k, title: J.name, si: s, name, origin: from, cover: one(COVER[J.career]), bio: `${name.split(' ')[0]} ${J.past}. ${one(RECRUIT)}` };
+    return { name, origin: from, native: P[0], old: /[gx]/.test(hair), cover: one(COVER[J.career]), bio: `${name.split(' ')[0]} ${J.past}. ${one(RECRUIT)}`, height: R.height(sex, R.d10(), R.d10()).text, weight: CO ? `${CO.weight(sex, R.d100())} lb` : '', hair: one(TONE[hair] || ['']), eyes: one(/[brw]/.test(hair) ? ['Blue', 'Green', 'Hazel', 'Brown', 'Gray'] : ['Brown', 'Dark brown', 'Hazel']), tag: one(S.TAGS || ['']), voice: one(VOICE) };
   }
-  S.JOBS = JOBS; S.build = build; if (typeof module !== 'undefined') module.exports = S;
+  function build(job, who = {}) {
+    const k = JOBS[job] ? job : one(Object.keys(JOBS)), J = JOBS[k], P = persona(J, who), s = S.blank(); s.native = P.native; s.career = J.career; s.rank = J.name;
+    bodyOf(s, J); traits(s, J); for (let i = 0; i < 60 && !learn(s, J); i++); s.age = P.old ? 33 + d(6) : 23 + d(14); if (J.career === 'pro') s.degrees = d(3) === 1 ? 1 : 0; s.savings = S.savings(s); if (J.career === 'oth') s.savings = Math.max(s.savings, 600); const al = S.allowance(s); if (al) s.savings += Math.round(al / 10); outfit(s);
+    Object.assign(s, { height: P.height, weight: P.weight, hair: P.hair, eyes: P.eyes, tags: P.tag, voice: P.voice }); for (const z of S.PROFILE) s.profile[z] = S.DEGREE[Math.min(4, Math.max(0, d(3) + (z === 'Cruelty' ? -2 : z === 'Loyalty' || z === 'Sanity' ? 1 : 0)))];
+    return { job: k, title: J.name, si: s, name: P.name, origin: P.origin, cover: P.cover, bio: P.bio };
+  }
+  S.persona = persona; S.JOBS = JOBS; S.build = build; if (typeof module !== 'undefined') module.exports = S;
 })();
