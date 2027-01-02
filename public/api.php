@@ -162,14 +162,21 @@ function coversOf($m): ?array {
     if (property_exists($c, 'p')) { if (!is_array($c->p) || count($c->p) < 6 || count($c->p) % 2 || ($all += count($c->p)) > 60000) return null; foreach ($c->p as $v) { if (($v = $n($v)) === null) return null; $p[] = $v; } $out[] = ['p' => $p, 'u' => $u]; continue; }
     foreach (['x', 'y', 'w', 'h'] as $k) { if (($v = $n($c->$k ?? null)) === null) return null; $p[] = $v; } $out[] = ['b' => $p, 'u' => $u]; } return $out;
 }
+/* The colored patches still in place, as parts to hide. They sit on the picture itself, under the covers, so uncovering a room does not show what a patch hides. */
+const PATCH_INK = ['r' => [200, 38, 32], 'o' => [232, 130, 12], 'y' => [240, 205, 40], 'g' => [30, 138, 66], 'b' => [32, 84, 200], 'p' => [122, 62, 178], 'k' => [24, 26, 28], 'w' => [250, 250, 248]];
+function patchesOf($m): ?array {
+  if (!property_exists($m, 'patches') || $m->patches === null) return []; if (!is_array($m->patches) || count($m->patches) > 400) return null; $l = []; $ink = [];
+  foreach ($m->patches as $p) { if (!is_object($p)) return null; if (($p->found ?? false) === true) continue; $z = (object) []; foreach (['x', 'y', 'w', 'h', 'p'] as $k) if (property_exists($p, $k)) $z->$k = $p->$k; $l[] = $z; $ink[] = is_string($p->c ?? null) && isset(PATCH_INK[$p->c]) ? $p->c : 'k'; }
+  $l = coversOf((object) ['covers' => $l]); if ($l === null) return null; foreach ($l as $i => $_) $l[$i]['c'] = $ink[$i]; return $l;
+}
 function inside(array $c, float $x, float $y): bool {
   if (isset($c['b'])) { [$a, $b, $w, $h] = $c['b']; return $x >= $a && $x <= $a + $w && $y >= $b && $y <= $b + $h; } $p = $c['p']; $n = count($p); $in = false;
   for ($i = 0, $j = $n - 2; $i < $n; $j = $i, $i += 2) if (($p[$i + 1] > $y) !== ($p[$j + 1] > $y) && $x < ($p[$j] - $p[$i]) * ($y - $p[$i + 1]) / ($p[$j + 1] - $p[$i + 1]) + $p[$i]) $in = !$in; return $in;
 }
 function under(array $covers, float $x, float $y): bool { $hid = false; foreach ($covers as $c) if (inside($c, $x, $y)) $hid = !$c['u']; return $hid; }
 /* hides and shows the parts one after the other; what is shown again is painted from the whole picture, kept beside it */
-function paintCovers($flat, $whole, array $covers, int $w, int $h, int $ink): void {
-  imagesettile($flat, $whole); foreach ($covers as $c) { $how = $c['u'] ? IMG_COLOR_TILED : $ink; $e = $c['u'] ? 0 : 1;
+function paintCovers($flat, $whole, array $covers, int $w, int $h, int $dark, bool $own = true): void {
+  imagesettile($flat, $whole); foreach ($covers as $c) { $ink = $own && isset($c['c']) ? imagecolorallocate($flat, ...PATCH_INK[$c['c']]) : $dark; $how = $c['u'] ? IMG_COLOR_TILED : $ink; $e = $c['u'] ? 0 : 1;
     if (isset($c['b'])) { [$x, $y, $cw, $ch] = $c['b']; imagefilledrectangle($flat, (int) floor($x * $w) - $e, (int) floor($y * $h) - $e, (int) ceil(($x + $cw) * $w) + ($e ?: -1), (int) ceil(($y + $ch) * $h) + ($e ?: -1), $how); continue; }
     $q = []; foreach ($c['p'] as $i => $v) $q[] = (int) round($v * ($i % 2 ? $h : $w)); if (PHP_VERSION_ID < 80000) imagefilledpolygon($flat, $q, intdiv(count($q), 2), $how); else imagefilledpolygon($flat, $q, $how);
     if ($e) { imagesetthickness($flat, 3); for ($i = 0, $j = count($q) - 2; $i < count($q); $j = $i, $i += 2) imageline($flat, $q[$j], $q[$j + 1], $q[$i], $q[$i + 1], $ink); imagesetthickness($flat, 1); } }
@@ -180,10 +187,10 @@ function image(): void {
   $u = me(); $id = $_GET['i'] ?? ''; if (!is_string($id) || !preg_match('/^[0-9a-f]{32}$/', $id)) stop('Not found.', 404); $r = one('SELECT * FROM images WHERE id=?', $id); $f = imgFile($id); if (!$r || !is_file($f)) stop('Not found.', 404);
   if ((int) $r->owner === (int) $u->id) sendImage($f, $r->type);
   foreach (q("SELECT d.body FROM members m JOIN docs d ON d.owner=m.gm AND d.id=m.mid AND d.kind='mission' WHERE m.user=? AND m.gm=?", $u->id, $r->owner)->fetchAll() as $d) foreach (mapsOf(dec($d->body)) as $m) {
-    if ($m->img !== $id || ($m->open ?? false) !== true) continue; $c = coversOf($m); if ($c === null) continue; if (!$c) sendImage($f, $r->type);
-    if (!function_exists('imagecreatefromstring')) continue; $cut = $f . '.' . coverKey($c) . '.jpg';
+    if ($m->img !== $id || ($m->open ?? false) !== true) continue; $c = coversOf($m); $s = patchesOf($m); if ($c === null || $s === null) continue; if (!$c && !$s) sendImage($f, $r->type);
+    if (!function_exists('imagecreatefromstring')) continue; $cut = $f . '.' . coverKey([...$s, ...$c]) . '.jpg';
     if (!is_file($cut)) { @ini_set('memory_limit', '512M'); $g = @imagecreatefromstring((string) file_get_contents($f)); if (!$g) continue; $w = imagesx($g); $h = imagesy($g); $flat = imagecreatetruecolor($w, $h); imagefill($flat, 0, 0, imagecolorallocate($flat, 255, 255, 255)); imagecopy($flat, $g, 0, 0, 0, 0, $w, $h); $ink = imagecolorallocate($flat, 28, 32, 36);
-      $whole = imagecreatetruecolor($w, $h); imagecopy($whole, $flat, 0, 0, 0, 0, $w, $h); paintCovers($flat, $whole, $c, $w, $h, $ink);
+      if ($s) paintCovers($flat, $flat, $s, $w, $h, $ink); $whole = imagecreatetruecolor($w, $h); imagecopy($whole, $flat, 0, 0, 0, 0, $w, $h); paintCovers($flat, $whole, $c, $w, $h, $ink);
       foreach (glob($f . '.*.jpg') ?: [] as $o) if (filemtime($o) < time() - 3600) @unlink($o); $tmp = $cut . '.' . bin2hex(random_bytes(4)); if (!imagejpeg($flat, $tmp, 86)) continue; rename($tmp, $cut); }
     sendImage($cut, 'image/jpeg'); }
   stop('Not found.', 404);
@@ -199,11 +206,26 @@ function sweep(): void {
   foreach (q('SELECT id, owner FROM images WHERE made<?', time() - 2 * 86400)->fetchAll() as $r) if (!one("SELECT 1 FROM docs WHERE owner=? AND kind='mission' AND instr(body, ?)>0", $r->owner, $r->id)) dropImage($r->id);
   global $box; foreach (glob("$box/images/*") ?: [] as $f) if (filemtime($f) < time() - 86400 && !one('SELECT 1 FROM images WHERE id=?', substr(basename($f), 0, 32))) @unlink($f);
 }
+/* The Admin's drawings that are shared, cut off where they run under a cover or a patch. A drawing is a line through points (p), in shares of the picture. */
+function inkFor($m, array $hid): array {
+  $l = []; $all = 0; foreach (array_slice(is_array($m->ink ?? null) ? $m->ink : [], 0, 1000) as $z) {
+    if (!is_object($z) || ($z->open ?? false) !== true || !is_array($z->p ?? null) || count($z->p) < 4 || count($z->p) % 2 || ($all += count($z->p)) > 60000) continue; $p = []; foreach ($z->p as $v) { if (!(is_int($v) || is_float($v)) || !is_finite((float) $v)) continue 2; $p[] = max(0.0, min(1.0, (float) $v)); }
+    $w = $z->w ?? 5; $l[] = ['p' => $p, 'c' => is_string($z->c ?? null) && isset(PATCH_INK[$z->c]) ? $z->c : 'r', 'w' => is_int($w) || is_float($w) ? max(1, min(30, (int) $w)) : 5]; }
+  if (!$hid || !$l) return $l; if (!function_exists('imagecreatetruecolor')) return [];
+  $w = 1000; $h = max(50, min(4000, (int) round(1000 * max(1, (int) ($m->h ?? 3)) / max(1, (int) ($m->w ?? 4))))); $g = imagecreatetruecolor($w, $h); $white = imagecolorallocate($g, 255, 255, 255); imagefill($g, 0, 0, $white); $o = imagecreatetruecolor($w, $h); imagefill($o, 0, 0, $white); paintCovers($g, $o, $hid, $w, $h, 0, false);
+  $see = fn($x, $y) => (imagecolorat($g, min($w - 1, (int) ($x * $w)), min($h - 1, (int) ($y * $h))) & 255) > 128; $out = []; $left = 400000;
+  foreach ($l as $z) { $p = $z['p']; $n = count($p); $run = []; $last = null; $end = function () use (&$run, &$out, $z) { if (count($run) > 2) $out[] = ['p' => $run] + $z; $run = []; };
+    if ($see($p[0], $p[1])) { $run = [$p[0], $p[1]]; $last = [$p[0], $p[1]]; }
+    for ($i = 2; $i < $n; $i += 2) { [$a, $b, $x, $y] = [$p[$i - 2], $p[$i - 1], $p[$i], $p[$i + 1]]; $k = max(1, (int) ceil(max(abs($x - $a) * $w, abs($y - $b) * $h) / 2)); if (($left -= $k) < 0) break 2;
+      for ($j = 1; $j <= $k; $j++) { $u = round($a + ($x - $a) * $j / $k, 4); $v = round($b + ($y - $b) * $j / $k, 4); if ($see($u, $v)) { if (!$run) $run = [$u, $v]; $last = [$u, $v]; } elseif ($run) { array_push($run, ...$last); $end(); } }
+      if ($run) array_push($run, $x, $y); }
+    $end(); if (count($out) > 3000) break; } return $out;
+}
 /* what a player gets of the maps: only shared ones, only shared pins, and nothing that lies under a cover */
 function mapsFor($x): array {
-  $out = []; $t = fn($v, $n) => is_string($v) ? mb_substr($v, 0, $n) : ''; foreach (mapsOf($x) as $m) { if (($m->open ?? false) !== true) continue; $c = coversOf($m); if ($c === null) continue; $pins = [];
-    foreach (is_array($m->pins ?? null) ? $m->pins : [] as $p) { if (!is_object($p) || ($p->open ?? false) !== true || !is_numeric($p->x ?? null) || !is_numeric($p->y ?? null) || under($c, (float) $p->x, (float) $p->y)) continue; $pins[] = ['id' => $t($p->id ?? '', 40), 'x' => (float) $p->x, 'y' => (float) $p->y, 'label' => $t($p->label ?? '', 80), 'kind' => in_array($p->kind ?? '', ['a', 'm', 'n'], true) ? $p->kind : 'n']; }
-    $out[] = ['id' => $t($m->id, 40), 'img' => $m->img, 'v' => coverKey($c), 'name' => $t($m->name ?? '', 100), 'kind' => ($m->kind ?? '') === 'h' ? 'h' : 'm', 'w' => (int) ($m->w ?? 0), 'h' => (int) ($m->h ?? 0), 'pins' => $pins]; } return $out;
+  $out = []; $t = fn($v, $n) => is_string($v) ? mb_substr($v, 0, $n) : ''; foreach (mapsOf($x) as $m) { if (($m->open ?? false) !== true) continue; $c = coversOf($m); $s = patchesOf($m); if ($c === null || $s === null) continue; $pins = [];
+    foreach (is_array($m->pins ?? null) ? $m->pins : [] as $p) { if (!is_object($p) || ($p->open ?? false) !== true || !is_numeric($p->x ?? null) || !is_numeric($p->y ?? null) || under($c, (float) $p->x, (float) $p->y) || under($s, (float) $p->x, (float) $p->y)) continue; $pins[] = ['id' => $t($p->id ?? '', 40), 'x' => (float) $p->x, 'y' => (float) $p->y, 'label' => $t($p->label ?? '', 80), 'kind' => in_array($p->kind ?? '', ['a', 'm', 'n'], true) ? $p->kind : 'n']; }
+    $out[] = ['id' => $t($m->id, 40), 'img' => $m->img, 'v' => coverKey([...$s, ...$c]), 'name' => $t($m->name ?? '', 100), 'kind' => ($m->kind ?? '') === 'h' ? 'h' : 'm', 'w' => (int) ($m->w ?? 0), 'h' => (int) ($m->h ?? 0), 'pins' => $pins, 'ink' => inkFor($m, [...$c, ...$s])]; } return $out;
 }
 
 /* What a player may see of a fight: the list the Admin's page prepared for players, with the record numbers taken out. Anyone hidden is not in that list,
